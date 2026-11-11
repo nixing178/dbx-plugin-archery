@@ -200,6 +200,10 @@ func (s *Service) Handle(ctx context.Context, method string, raw json.RawMessage
 		return s.connect(ctx, request)
 	case "connection/disconnect":
 		return s.disconnect(request)
+	case "mcp/tools":
+		return s.mcpToolsList(), nil
+	case "mcp/call":
+		return s.mcpCall(ctx, raw)
 	case "archery/ping":
 		return map[string]any{
 			"ok":           true,
