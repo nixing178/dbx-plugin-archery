@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { t } from "../i18n";
+import { groupedOptionWindow, type PickerOptionGroup } from "../lib/instance-options";
 import { moveIndex, optionWindow } from "../lib/table-picker";
 import NavIcon from "./NavIcon.vue";
 
@@ -8,11 +9,15 @@ import NavIcon from "./NavIcon.vue";
  * 单值下拉选择器，替代实例 / 库这两个原生 <select>：
  * 原生 select 在宿主 iframe 里首次点击常常只拿到焦点、不弹面板，候选上百上千时一次铺开也会明显卡；
  * 这里点触发器就开（JS 驱动），候选只画前 limit 条，其余靠关键字收窄。
+ * 实例下拉传 groups 按数据库类型分组；库下拉继续传扁平 options。
  */
 const props = defineProps<{
   modelValue: string;
-  options: string[];
+  /** 扁平候选；传 groups 时可省略。 */
+  options?: string[];
   placeholder: string;
+  /** 分组候选；传入后忽略 options。 */
+  groups?: PickerOptionGroup[];
   loading?: boolean;
   disabled?: boolean;
   /** 允许清空：有值时触发器上出现 ×。 */
@@ -32,8 +37,16 @@ const cursor = ref(-1);
 const root = ref<HTMLElement | null>(null);
 const search = ref<HTMLInputElement | null>(null);
 
-const window_ = computed(() => optionWindow(props.options, keyword.value, props.limit ?? 200));
-const visible = computed(() => window_.value.visible);
+const window_ = computed(() => {
+  if (props.groups) {
+    const result = groupedOptionWindow(props.groups, keyword.value, props.limit ?? 200);
+    return { groups: result.groups, hidden: result.hidden };
+  }
+  const result = optionWindow(props.options ?? [], keyword.value, props.limit ?? 200);
+  return { groups: [{ label: "", names: result.visible }], hidden: result.hidden };
+});
+const windowGroups = computed(() => window_.value.groups);
+const visible = computed(() => windowGroups.value.flatMap((group) => group.names));
 const hidden = computed(() => window_.value.hidden);
 
 function toggle(): void {
@@ -153,17 +166,23 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onDocumentClick)
         {{ t("app.loading") }}
       </div>
       <ul v-else-if="visible.length > 0" class="picker-list">
-        <li
-          v-for="(name, index) in visible"
-          :key="name"
-          class="picker-item"
-          :class="{ active: index === cursor, picked: name === modelValue }"
-          @mouseenter="cursor = index"
-          @mousedown.prevent="pick(name)"
-        >
-          <span class="picker-item-name">{{ name }}</span>
-          <NavIcon v-if="name === modelValue" name="check" :size="12" class="picker-item-check" />
-        </li>
+        <template v-for="group in windowGroups" :key="group.label">
+          <li v-if="group.label" class="picker-group-head">
+            <span class="picker-group-label">{{ group.label }}</span>
+            <span class="picker-group-count">{{ group.names.length }}</span>
+          </li>
+          <li
+            v-for="name in group.names"
+            :key="name"
+            class="picker-item"
+            :class="{ active: visible.indexOf(name) === cursor, picked: name === modelValue }"
+            @mouseenter="cursor = visible.indexOf(name)"
+            @mousedown.prevent="pick(name)"
+          >
+            <span class="picker-item-name">{{ name }}</span>
+            <NavIcon v-if="name === modelValue" name="check" :size="12" class="picker-item-check" />
+          </li>
+        </template>
       </ul>
       <div v-else class="picker-note">{{ t("picker.empty") }}</div>
       <div v-if="hidden > 0" class="picker-note">{{ t("picker.more", { n: hidden }) }}</div>

@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { archeryApi } from "../api";
 import { t } from "../i18n";
 import { describeError } from "../lib/errors";
+import { groupInstances } from "../lib/instance-options";
 import {
   filterDictTables,
   groupDictTables,
@@ -21,6 +22,9 @@ const props = defineProps<{
 const emit = defineEmits<{
   toast: [text: string, error?: boolean];
 }>();
+
+/** 实例下拉按数据库类型分组，选中值仍是实例名。 */
+const instanceGroups = computed(() => groupInstances(props.instances));
 
 const instanceName = ref("");
 const dbName = ref("");
@@ -214,9 +218,11 @@ watch(groups, (list) => {
             @change="loadDbs"
           >
             <option value="">{{ t("dict.selectInstance") }}</option>
-            <option v-for="item in instances" :key="item.name" :value="item.name">
-              {{ item.name }}
-            </option>
+            <optgroup v-for="group in instanceGroups" :key="group.label" :label="group.label">
+              <option v-for="item in group.items" :key="item.name" :value="item.name">
+                {{ item.name }}
+              </option>
+            </optgroup>
           </select>
         </label>
 

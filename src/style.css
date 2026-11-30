@@ -915,6 +915,27 @@ button {
   padding: 2px 0;
   list-style: none;
 }
+.picker-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 3px;
+  color: var(--fg-subtle);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: default;
+}
+.picker-list > .picker-group-head:not(:first-child) {
+  margin-top: 3px;
+  border-top: 1px solid var(--border);
+}
+.picker-group-count {
+  flex: none;
+  font-weight: 400;
+}
 .picker-item {
   display: flex;
   align-items: center;

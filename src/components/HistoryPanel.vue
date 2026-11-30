@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { archeryApi } from "../api";
 import { t } from "../i18n";
 import { describeError } from "../lib/errors";
+import { groupNamesByDbType } from "../lib/instance-options";
 import {
   costTone,
   facets,
@@ -53,6 +54,10 @@ const instanceOptions = computed(() => {
   for (const name of facets(rows.value).instances) names.add(name);
   return [...names].sort();
 });
+/** 历史里的实例名按已知实例的类型分组，查不到类型的归 unknown。 */
+const instanceGroups = computed(() =>
+  groupNamesByDbType(instanceOptions.value, props.instances ?? []),
+);
 const databaseOptions = computed(() => facets(rows.value).databases);
 const visibleRows = computed(() =>
   filterLogs(rows.value, {
@@ -167,7 +172,9 @@ onMounted(load);
         @change="changeFilter"
       >
         <option value="">{{ t("history.filterAll") }}</option>
-        <option v-for="name in instanceOptions" :key="name" :value="name">{{ name }}</option>
+        <optgroup v-for="group in instanceGroups" :key="group.label" :label="group.label">
+          <option v-for="name in group.names" :key="name" :value="name">{{ name }}</option>
+        </optgroup>
       </select>
       <select
         v-model="database"

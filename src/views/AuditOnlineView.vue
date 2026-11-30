@@ -4,6 +4,7 @@ import { archeryApi } from "../api";
 import { t } from "../i18n";
 import { describeError } from "../lib/errors";
 import { presetRange } from "../lib/date-range";
+import { groupByDbType } from "../lib/instance-options";
 import { writeClipboard } from "../lib/clipboard";
 import { buildShareTooltip, buildWorkflowShareUrl } from "../lib/share";
 import {
@@ -13,6 +14,7 @@ import {
   workflowStatusMeta,
 } from "../lib/workflow";
 import type {
+  InstanceItem,
   SqlSubmitPrefill,
   SqlWorkflowOption,
   SqlWorkflowPage,
@@ -26,6 +28,8 @@ import SqlWorkflowDetailView from "./SqlWorkflowDetailView.vue";
 
 const props = defineProps<{
   baseUrl: string;
+  /** 已知实例清单，用来把工单列表里的实例筛选按数据库类型分组。 */
+  knownInstances: InstanceItem[];
 }>();
 
 const emit = defineEmits<{
@@ -64,6 +68,13 @@ const dense = ref(false);
 const loading = ref(false);
 const error = ref("");
 const instances = ref<SqlWorkflowOption[]>([]);
+/** 筛选候选只有 id/name，按名字从已知实例清单反查数据库类型。 */
+const instanceTypeByName = computed(
+  () => new Map(props.knownInstances.map((item) => [item.name, item.dbType])),
+);
+const instanceGroups = computed(() =>
+  groupByDbType(instances.value, (item) => instanceTypeByName.value.get(item.name) ?? ""),
+);
 const groups = ref<SqlWorkflowOption[]>([]);
 const submitOpen = ref(false);
 /** 详情页「查看提交信息 / 上线其他实例」带入提交页的初始值；为空表示空白新建。 */
@@ -322,9 +333,11 @@ onMounted(() => {
           @change="changeFilter"
         >
           <option :value="0">{{ t("workflow.colInstance") }}</option>
-          <option v-for="item in instances" :key="item.id" :value="item.id">
-            {{ item.name }}
-          </option>
+          <optgroup v-for="group in instanceGroups" :key="group.label" :label="group.label">
+            <option v-for="item in group.items" :key="item.id" :value="item.id">
+              {{ item.name }}
+            </option>
+          </optgroup>
         </select>
 
         <select

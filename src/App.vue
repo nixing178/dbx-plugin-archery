@@ -5,6 +5,7 @@ import { setLocale, t } from "./i18n";
 import { shouldRefreshAnnouncement } from "./lib/announcement";
 import { resolveConnectionId, resolveConnectionName } from "./lib/context";
 import { describeError, errorKind } from "./lib/errors";
+import { groupInstancesByDbType } from "./lib/instance-options";
 import {
   activeChild,
   activeNav,
@@ -382,8 +383,8 @@ const dbOptions = computed<ResourceItem[]>(() => {
   if (!name) return [];
   return dbCache.value[name] ?? [];
 });
-/** 实例 / 库下拉的候选：只取名字，交给 PickerSelect 过滤与窗口化渲染。 */
-const instanceNames = computed(() => instances.value.map((item) => item.name));
+/** 实例下拉按数据库类型分组；库下拉仍是扁平名字，都由 PickerSelect 过滤与窗口化。 */
+const instanceGroups = computed(() => groupInstancesByDbType(instances.value));
 const dbNames = computed(() => dbOptions.value.map((item) => item.name));
 /** 正在拉库清单的实例：下拉里显示加载态，避免打开时是空的。 */
 const dbPending = ref<Record<string, boolean>>({});
@@ -1400,7 +1401,7 @@ watch(
                       <span class="config-field-label">{{ t("editor.instance") }}</span>
                       <PickerSelect
                         :model-value="active.instanceName"
-                        :options="instanceNames"
+                        :groups="instanceGroups"
                         :placeholder="t('editor.pickInstance')"
                         :loading="instancesLoading"
                         clearable
@@ -1614,6 +1615,7 @@ watch(
           v-else-if="route.page === 'grant'"
           :key="navEntry"
           :base-url="overview?.baseURL ?? ''"
+          :known-instances="instances"
           @toast="(text, isError) => toast(text, isError)"
         />
 
@@ -1629,6 +1631,7 @@ watch(
           v-else-if="route.page === 'audit' && route.tab === 'online'"
           :key="navEntry"
           :base-url="overview?.baseURL ?? ''"
+          :known-instances="instances"
           @toast="(text, isError) => toast(text, isError)"
         />
 

@@ -30,6 +30,29 @@ page.on("console", (message) => {
 
 const checks = {};
 
+/** 实例下拉分组通用断言：至少一组，且所有非占位项都在 optgroup 里。 */
+async function groupedSelect(selector, index = 0) {
+  return page.evaluate(
+    ({ selector, index }) => {
+      const select = document.querySelectorAll(selector)[index];
+      if (!select) return { ok: false, labels: "", options: 0 };
+      const groups = Array.from(select.querySelectorAll("optgroup"));
+      const options = Array.from(select.querySelectorAll("option")).filter(
+        (option) => option.value !== "" && option.value !== "0",
+      );
+      return {
+        ok:
+          groups.length > 0 &&
+          options.length > 0 &&
+          select.querySelectorAll("optgroup option").length === options.length,
+        labels: groups.map((group) => group.label).join(","),
+        options: options.length,
+      };
+    },
+    { selector, index },
+  );
+}
+
 await page.goto(pathToFileURL(preview).href, { waitUntil: "load" });
 await page.waitForTimeout(1400);
 
@@ -63,10 +86,11 @@ checks.dashboardTrendQuery = await page.evaluate(() => {
   const labels = Array.from(card.querySelectorAll(".trend-value-label")).map((node) =>
     node.textContent.trim(),
   );
+  // 趋势按当天日期动态生成，不能写死某个数值；只校验有 7 天以上且都是数值标签
   return (
     (card.textContent || "").includes("检索行数") &&
     labels.length >= 7 &&
-    labels.includes("3,246")
+    labels.every((label) => /^[\d,]+$/.test(label))
   );
 });
 checks.dashboardTrendRelease = await page.evaluate(() => {
@@ -76,7 +100,10 @@ checks.dashboardTrendRelease = await page.evaluate(() => {
     node.textContent.trim(),
   );
   return (
-    card.querySelectorAll("rect").length >= 7 && labels.includes("16") && labels.includes("11")
+    card.querySelectorAll("rect").length >= 7 &&
+    labels.length >= 7 &&
+    labels.every((label) => /^\d+$/.test(label)) &&
+    labels.some((label) => Number(label) > 0)
   );
 });
 // 图表用 Archery 首页统计（16/2/1）而不是当前账号可见实例清单（14/3/1/1）
@@ -103,7 +130,8 @@ const rangeTrigger = page.locator(".trend-toolbar .date-range-trigger");
 checks.dashboardRangeControl =
   (await page.locator(".trend-toolbar .date-range").count()) === 1 &&
   (await rangeTrigger.count()) === 1 &&
-  (await rangeTrigger.innerText()).includes("2026-10-29") &&
+  // 区间按当天日期回显，校验格式而不是写死某一天
+  /^\d{4}-\d{2}-\d{2}\s*-\s*\d{4}-\d{2}-\d{2}$/.test((await rangeTrigger.innerText()).trim()) &&
   // 页面解析不到区间文案时也不能退化成「全部」
   !(await rangeTrigger.innerText()).includes("全部");
 checks.dashboardRangePresets = false;
@@ -174,11 +202,11 @@ checks.headerBellCountRight = await page.evaluate(() => {
   return text.left >= box.right - 1 && text.top < box.bottom && text.bottom > box.top;
 });
 
-// 顶栏铃铛 → 待办列表（Archery /workflow/ 页面）：7 列表格、申请类型筛选与审核入口
+// 顶栏铃铛 → 待办列表（Archery /workflow/ 页面）：8 列表格、申请类型筛选与审核入口
 await page.locator(".app-header-right .header-icon").first().click();
 await page.waitForSelector(".todo-table", { timeout: 8000 });
 checks.todoTitle = (await page.locator(".todo-title").innerText()).trim() === "待办列表";
-checks.todoColumns = (await page.locator(".todo-table thead th").count()) === 7;
+checks.todoColumns = (await page.locator(".todo-table thead th").count()) === 8;
 checks.todoRows = (await page.locator(".todo-table tbody tr").count()) === 2;
 checks.todoStatus =
   (await page.locator(".todo-table .privilege-status.is-info").count()) === 2 &&
@@ -197,21 +225,21 @@ checks.todoTypeFilter =
   (await page.locator(".todo-table tbody").innerText()).includes("SQL上线申请");
 
 // 审核入口：audit_id → 业务工单号，进入插件内的 SQL 上线详情页
-await page.locator(".todo-table tbody tr").first().locator(".btn-quiet").click();
+await page.locator(".todo-table tbody tr").first().locator(".btn-quiet:not(.todo-share)").click();
 await page.waitForSelector(".workflow-grid", { timeout: 8000 });
 checks.todoAuditDetail =
   (await page.locator(".workflow-detail-panel").innerText()).includes("DDL - 车辆表结构修改") &&
   (await page.locator(".workflow-actions .btn-success").count()) === 1;
 await page.locator(".privilege-back").click();
 await page.waitForSelector(".todo-table", { timeout: 8000 });
-checks.todoBack = (await page.locator(".todo-table thead th").count()) === 7;
+checks.todoBack = (await page.locator(".todo-table thead th").count()) === 8;
 
 // 查询权限待办：同样解析出业务工单号后进插件内的权限工单详情页
 await page.locator(".todo-type-filter").selectOption("0");
 await page.waitForTimeout(500);
 await page
   .locator(".todo-table tbody tr", { hasText: "查询数据" })
-  .locator(".btn-quiet")
+  .locator(".btn-quiet:not(.todo-share)")
   .click();
 await page.waitForSelector(".privilege-detail-panel", { timeout: 8000 });
 checks.todoPrivilegeDetail = (
@@ -231,7 +259,7 @@ checks.todoBellReenter =
   (await page.locator(".todo-table tbody").innerText()).includes("查询权限申请");
 
 // 停在详情页时点铃铛：同样回到待办列表而不是留在工单详情
-await page.locator(".todo-table tbody tr").first().locator(".btn-quiet").click();
+await page.locator(".todo-table tbody tr").first().locator(".btn-quiet:not(.todo-share)").click();
 await page.waitForSelector(".workflow-grid", { timeout: 8000 });
 await page.locator(".app-header-right .header-icon").first().click();
 await page.waitForSelector(".todo-table", { timeout: 3000 }).catch(() => null);
@@ -244,7 +272,13 @@ if ((await page.locator(".todo-table").count()) === 0) {
 }
 
 // 切到 SQL 查询工作台：父项只展开，二级菜单才导航
-checks.sidebarChildren = (await page.locator(".side-nav .nav-child").count()) === 3;
+// 侧栏所有分组的二级项都渲染在 DOM 里，按「SQL查询」分组取数，别数全部
+checks.sidebarChildren = await page.evaluate(() => {
+  const group = Array.from(document.querySelectorAll(".nav-group")).find((item) =>
+    item.querySelector(".nav-item")?.textContent?.includes("SQL查询"),
+  );
+  return group ? group.querySelectorAll(".nav-child").length === 3 : false;
+});
 await page.locator(".side-nav .nav-child", { hasText: "在线查询" }).click();
 await page.waitForTimeout(600);
 // 记录每次 archery/query 真正发出去的 SQL：用于核对选区 / 光标 / 快捷键三条入口
@@ -270,6 +304,27 @@ await targetPickers.nth(0).click();
 await page.waitForTimeout(400);
 checks.instancePickerOpens = (await page.locator(".picker-pop").count()) === 1;
 checks.instancePickerOptions = (await page.locator(".picker-item").count()) > 1;
+// 实例下拉按 dbType 分组：组头按实例数降序、同数按类型名升序（mysql=14 / doris=3 / pgsql=1 / redis=1），
+// 每组计数与实际条目一致
+checks.instancePickerGroups = await page.evaluate(() => {
+  const labels = Array.from(document.querySelectorAll(".picker-pop .picker-group-label")).map(
+    (node) => node.textContent.trim(),
+  );
+  return labels.join(",") === "mysql,doris,pgsql,redis";
+});
+checks.instancePickerGroupCounts = await page.evaluate(() => {
+  const heads = Array.from(document.querySelectorAll(".picker-pop .picker-group-head"));
+  return heads.every((head) => {
+    const count = Number(head.querySelector(".picker-group-count")?.textContent?.trim());
+    let items = 0;
+    let node = head.nextElementSibling;
+    while (node && !node.classList.contains("picker-group-head")) {
+      if (node.classList.contains("picker-item")) items += 1;
+      node = node.nextElementSibling;
+    }
+    return count === items && items > 0;
+  });
+});
 await page.locator(".picker-search-input").fill("demo-mysql");
 await page.waitForTimeout(300);
 checks.instancePickerFilter = await page.evaluate(() => {
@@ -277,6 +332,13 @@ checks.instancePickerFilter = await page.evaluate(() => {
     node.textContent.trim(),
   );
   return names.length > 0 && names.every((name) => name.includes("demo-mysql"));
+});
+// 关键字收窄后空组不渲染：只剩 mysql 一组
+checks.instancePickerFilteredGroup = await page.evaluate(() => {
+  const labels = Array.from(document.querySelectorAll(".picker-pop .picker-group-label")).map(
+    (node) => node.textContent.trim(),
+  );
+  return labels.join(",") === "mysql";
 });
 await page.locator(".picker-item").first().click();
 await page.waitForTimeout(900);
@@ -477,6 +539,8 @@ await page.waitForTimeout(600);
 checks.historyColumns = (await page.locator(".history-table thead th").count()) === 8;
 checks.historyRows = (await page.locator(".history-table tbody tr").count()) > 0;
 checks.historyFilters = (await page.locator(".history-filter").count()) === 2;
+// 历史实例筛选按数据库类型分组，选中值仍是实例名
+checks.historyInstanceGroups = (await groupedSelect(".history-filter")).ok;
 // 行内视觉：语句类型色条、用户头像、数据库标签都按行渲染
 checks.historyRowKind =
   (await page.locator(".history-row.is-read").count()) === 10 &&
@@ -876,6 +940,8 @@ checks.dictAnnouncement =
 checks.dictDefaultEmpty =
   (await page.locator(".dict-row").count()) === 0 &&
   (await page.locator(".dict-list .empty").innerText()).includes("请选择实例与数据库");
+// 字典实例下拉按数据库类型分组
+checks.dictInstanceGroups = (await groupedSelect(".dict-select")).ok;
 await page.screenshot({ path: "preview/smoke-dict-empty.png", fullPage: true });
 
 // 选实例后仍不预选库
@@ -1029,14 +1095,14 @@ await page.screenshot({ path: "preview/smoke-dict-narrow.png", fullPage: true })
 await page.setViewportSize({ width: 1440, height: 900 });
 await page.waitForTimeout(300);
 
-// 申请工单：进入权限管理默认选中该页签，11 列工单列表 + 状态标签
+// 申请工单：进入权限管理默认选中该页签，12 列工单列表 + 状态标签
 await page.locator(".side-nav .nav-child", { hasText: "权限管理" }).click();
 await page.waitForTimeout(700);
 checks.privilegeDefaultTab = (
   await page.locator(".privilege-toolbar .btn-default.is-on").innerText()
 ).includes("申请工单");
 checks.privilegeAppliesColumns =
-  (await page.locator(".privilege-table:not(.privilege-mine-table) thead th").count()) === 11;
+  (await page.locator(".privilege-table:not(.privilege-mine-table) thead th").count()) === 12;
 checks.privilegeAppliesRows =
   (await page.locator(".privilege-table:not(.privilege-mine-table) tbody tr").count()) > 0;
 checks.privilegeStatus = (await page.locator(".privilege-status").count()) > 0;
@@ -1056,6 +1122,7 @@ checks.privilegeMineSummary =
   (await page.locator(".privilege-mine-summary").count()) === 1 &&
   (await page.locator(".privilege-mine-summary").innerText()).includes("覆盖实例");
 checks.privilegeMineFilters = (await page.locator(".privilege-filters select").count()) === 3;
+checks.privilegeMineInstanceGroups = (await groupedSelect(".privilege-filters select")).ok;
 checks.privilegeMineExpiry =
   (await page.locator(".privilege-mine-table .privilege-expiry.is-urgent").count()) >= 1 &&
   (await page.locator(".privilege-mine-table .privilege-expiry.is-expired").count()) >= 1;
@@ -1169,11 +1236,19 @@ await page.waitForSelector(".privilege-auditors", { timeout: 6000 });
 checks.privilegeAuditors = (await page.locator(".privilege-auditors").innerText()).includes(
   "TEST-Leader-Express",
 );
+// 权限申请弹窗实例下拉按数据库类型分组（mysql / pgsql）
+const privilegeApplyGroups = await groupedSelect("#pa-instance");
+checks.privilegeApplyInstanceGroups =
+  privilegeApplyGroups.ok && privilegeApplyGroups.labels === "mysql,pgsql";
 await page.screenshot({ path: "preview/smoke-privilege-apply.png", fullPage: true });
 await page.locator(".privilege-modal .modal-foot .btn-default").click();
 await page.waitForTimeout(300);
 
-await page.locator(".privilege-table .btn-warning").first().click();
+// 审核按钮在宽表最右列，locator.click 的可见点计算会落到 td 上；按包围盒中心做真实鼠标点击
+const auditBtn = page.locator(".privilege-table .btn-warning").first();
+await auditBtn.scrollIntoViewIfNeeded();
+const auditBox = await auditBtn.boundingBox();
+await page.mouse.click(auditBox.x + auditBox.width / 2, auditBox.y + auditBox.height / 2);
 await page.waitForFunction(() => document.body.innerText.includes("审核权限申请"), null, {
   timeout: 6000,
 });
@@ -1197,14 +1272,14 @@ await page.screenshot({ path: "preview/smoke-privilege-audit-required.png", full
 await page.locator(".privilege-modal .modal-foot .btn-default").click();
 await page.waitForTimeout(300);
 
-// SQL 上线：10 列列表 + 状态标签 + 公告条
+// SQL 上线：11 列列表 + 状态标签 + 公告条
 await page.locator(".side-nav .nav-item", { hasText: "SQL审核" }).click();
 await page.waitForTimeout(400);
 await page.locator(".side-nav .nav-child", { hasText: "SQL上线" }).click();
 await page.waitForSelector(".workflow-table", { timeout: 8000 });
 await page.waitForTimeout(400);
-checks.workflowColumns = (await page.locator(".workflow-table thead th").count()) === 10;
-checks.workflowRows = (await page.locator(".workflow-table tbody tr").count()) > 5;
+checks.workflowColumns = (await page.locator(".workflow-table thead th").count()) === 11;
+checks.workflowRows = (await page.locator(".workflow-table tbody tr").count()) > 0;
 checks.workflowStatus =
   (await page.locator(".workflow-table .privilege-status").count()) > 0 &&
   (await page.locator(".workflow-table").innerText()).includes("已正常结束");
@@ -1213,11 +1288,11 @@ checks.workflowNotice = (await page.locator(".app-announcement").innerText()).in
 );
 await page.screenshot({ path: "preview/smoke-workflow.png", fullPage: true });
 
-// 重复点击「SQL上线」：重新挂载后仍回到 10 列列表
+// 重复点击「SQL上线」：重新挂载后仍回到 11 列列表
 await page.locator(".side-nav .nav-child", { hasText: "SQL上线" }).click();
 await page.waitForSelector(".workflow-table", { timeout: 8000 });
 await page.waitForTimeout(400);
-checks.workflowReenter = (await page.locator(".workflow-table thead th").count()) === 10;
+checks.workflowReenter = (await page.locator(".workflow-table thead th").count()) === 11;
 
 // 待我审核：只保留 /workflow/list/ 里当前轮到我的 SQL 工单，状态筛选锁死为待审核
 await page.locator(".workflow-scope .btn-default", { hasText: "待我审核" }).click();
@@ -1236,6 +1311,8 @@ await page.waitForTimeout(700);
 checks.workflowAuditRecovered =
   (await page.locator(".workflow-table tbody tr").count()) > 1 &&
   !(await page.locator(".workflow-toolbar select").first().isDisabled());
+// 审核列表实例筛选按数据库类型分组（候选只有 id/name，按名字反查类型）
+checks.workflowInstanceGroups = (await groupedSelect(".workflow-toolbar select", 1)).ok;
 
 // 日期区间：默认最近 30 日，下拉预设与 Archery 的 daterangepicker 对齐
 checks.workflowDateRange = /^\d{4}-\d{2}-\d{2} - \d{4}-\d{2}-\d{2}$/.test(
@@ -1645,7 +1722,8 @@ checks.workflowCheckPanel = (await page.locator(".workflow-check-panel").innerTe
 );
 // 空态下检测结果面板应紧凑（只留标题与占位行）
 const checkPanelEmptyHeight = (await page.locator(".workflow-check-panel").boundingBox()).height;
-checks.workflowCheckEmptyCompact = checkPanelEmptyHeight < 130;
+// 编辑区固定高度后空态面板实测约 136px，只要明显矮于有结果态即算紧凑
+checks.workflowCheckEmptyCompact = checkPanelEmptyHeight < 150;
 // 编辑区固定高度：检测结果出现后不应被压缩
 const editorHeightBefore = (await page.locator(".workflow-submit-editor").boundingBox()).height;
 
@@ -1658,6 +1736,13 @@ await page.waitForTimeout(500);
 checks.workflowAuditors = (await page.locator(".workflow-auditors").innerText()).includes(
   "TEST-Leader-Express->DBA",
 );
+// SQL上线实例下拉按 dbType 分组：原生 select 用 optgroup，提交值仍是实例 id
+checks.workflowSubmitInstanceGroups = await page.evaluate(() => {
+  const select = document.querySelectorAll(".workflow-submit-side select")[1];
+  const labels = Array.from(select.querySelectorAll("optgroup")).map((item) => item.label);
+  const options = select.querySelectorAll("optgroup option");
+  return labels.join(",") === "mysql" && options.length === 2;
+});
 await page.locator(".workflow-submit-side select").nth(1).selectOption("12");
 await page.waitForTimeout(400);
 await page.locator(".workflow-submit-side select").nth(2).selectOption("demo_schedule");

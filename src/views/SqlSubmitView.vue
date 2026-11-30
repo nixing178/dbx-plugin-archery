@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { archeryApi } from "../api";
 import { t } from "../i18n";
 import { describeError } from "../lib/errors";
+import { groupInstances } from "../lib/instance-options";
 import { formatSql } from "../lib/sql";
 import {
   normalizeCheckResult,
@@ -74,6 +75,8 @@ const expandedCheck = ref<number[]>([]);
 const auditorsDisplay = ref("");
 const confirmPending = ref(false);
 
+/** 实例下拉按数据库类型分组，原生 select 用 optgroup 表达；提交值仍是实例 id。 */
+const instanceGroups = computed(() => groupInstances(instances.value));
 const currentInstance = computed(() =>
   instances.value.find((item) => item.id === instanceId.value),
 );
@@ -487,9 +490,11 @@ onMounted(async () => {
                 @change="onInstanceChange"
               >
                 <option :value="0" disabled>{{ t("workflow.pickInstance") }}</option>
-                <option v-for="item in instances" :key="item.id" :value="item.id">
-                  {{ item.name }}
-                </option>
+                <optgroup v-for="group in instanceGroups" :key="group.label" :label="group.label">
+                  <option v-for="item in group.items" :key="item.id" :value="item.id">
+                    {{ item.name }}
+                  </option>
+                </optgroup>
               </select>
               <div v-if="groupId && !loadingInstances && instances.length === 0" class="subtle">
                 {{ t("workflow.instanceEmpty") }}

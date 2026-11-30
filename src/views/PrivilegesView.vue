@@ -7,6 +7,7 @@ import { buildPrivilegeShareUrl, buildShareTooltip } from "../lib/share";
 import { toISODate } from "../lib/date-range";
 import { saveTextFile } from "../lib/download";
 import { describeError } from "../lib/errors";
+import { groupNamesByDbType } from "../lib/instance-options";
 import {
   canAuditPrivilege,
   filterUserPrivileges,
@@ -22,7 +23,7 @@ import {
 } from "../lib/privilege";
 import { toCsv } from "../lib/result";
 import type { PrivilegeExpiry, PrivilegeExpiryState, UserPrivilegeSortKey } from "../lib/privilege";
-import type { PrivilegeApplyRow, UserPrivilegeRow } from "../types";
+import type { InstanceItem, PrivilegeApplyRow, UserPrivilegeRow } from "../types";
 import NavIcon from "../components/NavIcon.vue";
 import PrivilegeApplyDialog from "../components/PrivilegeApplyDialog.vue";
 import PrivilegeAuditDialog from "../components/PrivilegeAuditDialog.vue";
@@ -31,6 +32,8 @@ import PrivilegeDetailView from "./PrivilegeDetailView.vue";
 
 const props = defineProps<{
   baseUrl: string;
+  /** 已知实例清单，用来把「我的权限」里的实例名按数据库类型分组。 */
+  knownInstances: InstanceItem[];
 }>();
 
 const emit = defineEmits<{
@@ -107,6 +110,9 @@ const mineInstanceOptions = computed(() =>
   [...new Set(mineAllRows.value.map((row) => row.instanceName.trim()).filter(Boolean))].sort(
     (a, b) => a.localeCompare(b),
   ),
+);
+const mineInstanceGroups = computed(() =>
+  groupNamesByDbType(mineInstanceOptions.value, props.knownInstances),
 );
 const mineFilteredActive = computed(
   () =>
@@ -555,9 +561,9 @@ onMounted(load);
                 @change="changeMineFilter"
               >
                 <option value="">{{ t("privilege.filterInstance") }}</option>
-                <option v-for="name in mineInstanceOptions" :key="name" :value="name">
-                  {{ name }}
-                </option>
+                <optgroup v-for="group in mineInstanceGroups" :key="group.label" :label="group.label">
+                  <option v-for="name in group.names" :key="name" :value="name">{{ name }}</option>
+                </optgroup>
               </select>
               <select
                 v-model.number="mineLevel"

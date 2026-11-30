@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { archeryApi } from "../api";
 import { t } from "../i18n";
 import { describeError } from "../lib/errors";
+import { groupInstances } from "../lib/instance-options";
 import { privTypeOptions, validDatePreset, validatePrivilegeApply } from "../lib/privilege";
 import type { GroupInstance, PrivilegeApplyForm, ValidDatePreset } from "../types";
 import MultiSelect from "./MultiSelect.vue";
@@ -36,6 +37,8 @@ const loadingTables = ref(false);
 const submitting = ref(false);
 const error = ref("");
 
+/** 申请弹窗的实例下拉按数据库类型分组，提交值仍是实例名。 */
+const instanceGroups = computed(() => groupInstances(instances.value));
 const currentInstance = computed(() =>
   instances.value.find((item) => item.name === instanceName.value),
 );
@@ -305,9 +308,11 @@ onMounted(loadGroups);
                   :disabled="!groupName || loadingInstances"
                 >
                   <option value="">{{ t("privilege.pickInstance") }}</option>
-                  <option v-for="item in instances" :key="item.id" :value="item.name">
-                    {{ item.name }}
-                  </option>
+                  <optgroup v-for="group in instanceGroups" :key="group.label" :label="group.label">
+                    <option v-for="item in group.items" :key="item.id" :value="item.name">
+                      {{ item.name }}
+                    </option>
+                  </optgroup>
                 </select>
               </div>
               <p
