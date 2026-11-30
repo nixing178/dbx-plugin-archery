@@ -3,6 +3,8 @@ import { computed, onMounted, ref } from "vue";
 import { archeryApi } from "../api";
 import { t } from "../i18n";
 import { describeError } from "../lib/errors";
+import { writeClipboard } from "../lib/clipboard";
+import { buildPrivilegeShareUrl } from "../lib/share";
 import {
   canAuditPrivilege,
   detailItems,
@@ -18,6 +20,7 @@ import WorkflowLogDialog from "../components/WorkflowLogDialog.vue";
 
 const props = defineProps<{
   row: PrivilegeApplyRow;
+  baseUrl: string;
 }>();
 
 const emit = defineEmits<{
@@ -62,6 +65,17 @@ function onAudited(): void {
   emit("audited");
 }
 
+/** 头部快捷分享：复制当前权限申请单在 Archery 网页端的详情直链。 */
+async function shareApply(): Promise<void> {
+  const url = buildPrivilegeShareUrl(props.baseUrl, props.row.applyId);
+  if (!url) {
+    emit("toast", t("workflow.shareFailed"));
+    return;
+  }
+  const copied = await writeClipboard(url);
+  emit("toast", copied ? t("workflow.shareCopied") : t("workflow.shareFailed"));
+}
+
 onMounted(load);
 </script>
 
@@ -82,6 +96,9 @@ onMounted(load);
         <span class="spacer"></span>
         <button class="tool-btn" :title="t('app.refresh')" @click="load">
           <NavIcon name="refresh" :size="14" />
+        </button>
+        <button class="tool-btn" :title="t('workflow.share')" @click="shareApply">
+          <NavIcon name="link" :size="14" />
         </button>
         <button class="btn btn-default btn-xs" @click="logOpen = true">
           {{ t("privilege.log") }}

@@ -4,6 +4,8 @@ import { archeryApi } from "../api";
 import { t } from "../i18n";
 import { describeError } from "../lib/errors";
 import { presetRange } from "../lib/date-range";
+import { writeClipboard } from "../lib/clipboard";
+import { buildShareTooltip, buildWorkflowShareUrl } from "../lib/share";
 import {
   normalizeSqlWorkflow,
   syntaxTypeLabel,
@@ -21,6 +23,10 @@ import NavIcon from "../components/NavIcon.vue";
 import WorkflowLogDialog from "../components/WorkflowLogDialog.vue";
 import SqlSubmitView from "./SqlSubmitView.vue";
 import SqlWorkflowDetailView from "./SqlWorkflowDetailView.vue";
+
+const props = defineProps<{
+  baseUrl: string;
+}>();
 
 const emit = defineEmits<{
   toast: [text: string, error?: boolean];
@@ -115,6 +121,21 @@ const displayRows = computed(() =>
     when: splitTime(row.createTime),
   })),
 );
+
+/** 行内快捷分享：复制该工单在 Archery 网页端的详情直链。 */
+async function shareRow(row: SqlWorkflowRow): Promise<void> {
+  const url = buildWorkflowShareUrl(props.baseUrl, row.id);
+  if (!url) {
+    emit("toast", t("workflow.shareFailed"), true);
+    return;
+  }
+  const copied = await writeClipboard(url);
+  emit("toast", copied ? t("workflow.shareCopied") : t("workflow.shareFailed"), !copied);
+}
+
+function titleTooltip(title: string, workflowId: number): string {
+  return buildShareTooltip(title, buildWorkflowShareUrl(props.baseUrl, workflowId));
+}
 
 async function loadOptions(): Promise<void> {
   try {
@@ -247,6 +268,7 @@ onMounted(() => {
   <SqlWorkflowDetailView
     v-else-if="detailRow"
     :row="detailRow"
+    :base-url="baseUrl"
     @back="detailRow = null"
     @commit="onCommit"
     @updated="onDetailUpdated"
@@ -379,6 +401,7 @@ onMounted(() => {
             <table class="data-table privilege-table workflow-table" :class="{ compact: dense }">
               <thead>
                 <tr>
+                  <th>{{ t("workflow.colWorkflowId") }}</th>
                   <th>{{ t("workflow.colTitle") }}</th>
                   <th>{{ t("workflow.colType") }}</th>
                   <th>{{ t("workflow.colApplicant") }}</th>
@@ -397,10 +420,11 @@ onMounted(() => {
                   :key="item.row.id"
                   :style="{ animationDelay: `${Math.min(index, 9) * 24}ms` }"
                 >
+                  <td class="workflow-ident workflow-id">{{ item.row.id }}</td>
                   <td class="privilege-title">
                     <button
                       class="privilege-title-link"
-                      :title="item.row.workflowName"
+                      :title="titleTooltip(item.row.workflowName, item.row.id)"
                       @click="detailRow = item.row"
                     >
                       {{ item.row.workflowName }}
@@ -446,6 +470,13 @@ onMounted(() => {
                     <button class="btn btn-quiet btn-xs workflow-log" @click="logRow = item.row">
                       <NavIcon name="clock" :size="12" />
                       <span>{{ t("privilege.log") }}</span>
+                    </button>
+                    <button
+                      class="btn btn-quiet btn-xs workflow-share"
+                      :title="t('workflow.share')"
+                      @click="shareRow(item.row)"
+                    >
+                      <NavIcon name="link" :size="12" />
                     </button>
                   </td>
                 </tr>

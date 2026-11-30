@@ -1613,12 +1613,14 @@ watch(
         <PrivilegesView
           v-else-if="route.page === 'grant'"
           :key="navEntry"
+          :base-url="overview?.baseURL ?? ''"
           @toast="(text, isError) => toast(text, isError)"
         />
 
         <TodoView
           v-else-if="route.page === 'todo'"
           :key="navEntry"
+          :base-url="overview?.baseURL ?? ''"
           @total="(count) => (todoCount = count)"
           @toast="(text, isError) => toast(text, isError)"
         />
@@ -1626,6 +1628,7 @@ watch(
         <AuditOnlineView
           v-else-if="route.page === 'audit' && route.tab === 'online'"
           :key="navEntry"
+          :base-url="overview?.baseURL ?? ''"
           @toast="(text, isError) => toast(text, isError)"
         />
 

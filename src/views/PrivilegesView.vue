@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { archeryApi } from "../api";
 import { t } from "../i18n";
 import { writeClipboard } from "../lib/clipboard";
+import { buildPrivilegeShareUrl, buildShareTooltip } from "../lib/share";
 import { toISODate } from "../lib/date-range";
 import { saveTextFile } from "../lib/download";
 import { describeError } from "../lib/errors";
@@ -27,6 +28,10 @@ import PrivilegeApplyDialog from "../components/PrivilegeApplyDialog.vue";
 import PrivilegeAuditDialog from "../components/PrivilegeAuditDialog.vue";
 import WorkflowLogDialog from "../components/WorkflowLogDialog.vue";
 import PrivilegeDetailView from "./PrivilegeDetailView.vue";
+
+const props = defineProps<{
+  baseUrl: string;
+}>();
 
 const emit = defineEmits<{
   toast: [text: string, error?: boolean];
@@ -271,6 +276,21 @@ async function copyMineRow(row: UserPrivilegeRow): Promise<void> {
   emit("toast", copied ? t("app.copied") : t("privilege.copyFailed"), !copied);
 }
 
+/** 行内快捷分享：复制该权限申请单在 Archery 网页端的详情直链。 */
+async function shareRow(row: PrivilegeApplyRow): Promise<void> {
+  const url = buildPrivilegeShareUrl(props.baseUrl, row.applyId);
+  if (!url) {
+    emit("toast", t("workflow.shareFailed"), true);
+    return;
+  }
+  const copied = await writeClipboard(url);
+  emit("toast", copied ? t("workflow.shareCopied") : t("workflow.shareFailed"), !copied);
+}
+
+function titleTooltip(title: string, applyId: number): string {
+  return buildShareTooltip(title, buildPrivilegeShareUrl(props.baseUrl, applyId));
+}
+
 /** 导出当前筛选结果；CSV 加 BOM，Excel 打开不乱码。 */
 async function exportMine(): Promise<void> {
   if (mineFiltered.value.length === 0) return;
@@ -361,6 +381,7 @@ onMounted(load);
   <PrivilegeDetailView
     v-if="detailRow"
     :row="detailRow"
+    :base-url="baseUrl"
     @back="detailRow = null"
     @audited="onDetailAudited"
     @toast="(text) => emit('toast', text)"
@@ -749,6 +770,7 @@ onMounted(load);
               >
                 <thead>
                   <tr>
+                    <th>{{ t("privilege.colApplyId") }}</th>
                     <th>{{ t("privilege.colTitle") }}</th>
                     <th>{{ t("privilege.colInstance") }}</th>
                     <th>{{ t("privilege.colDatabase") }}</th>
@@ -765,6 +787,7 @@ onMounted(load);
                 <tbody>
                   <template v-for="row in rows" :key="row.applyId">
                     <tr>
+                      <td class="privilege-ident workflow-id">{{ row.applyId }}</td>
                       <td class="privilege-title">
                         <button
                           class="op-btn privilege-caret"
@@ -782,7 +805,7 @@ onMounted(load);
                         </button>
                         <button
                           class="privilege-title-link"
-                          :title="row.title"
+                          :title="titleTooltip(row.title, row.applyId)"
                           @click="detailRow = row"
                         >
                           {{ row.title }}
@@ -833,6 +856,13 @@ onMounted(load);
                           {{ t("privilege.log") }}
                         </button>
                         <button
+                          class="btn btn-quiet btn-xs privilege-share"
+                          :title="t('workflow.share')"
+                          @click="shareRow(row)"
+                        >
+                          <NavIcon name="link" :size="12" />
+                        </button>
+                        <button
                           v-if="canAuditPrivilege(row.status)"
                           class="btn btn-warning btn-xs"
                           @click="auditRow = row"
@@ -842,7 +872,7 @@ onMounted(load);
                       </td>
                     </tr>
                     <tr v-if="expandedId === row.applyId" class="privilege-detail-row">
-                      <td colspan="11">
+                      <td colspan="12">
                         <div class="privilege-detail">
                           <strong class="privilege-detail-label">{{
                             row.privType === 2 ? t("privilege.tableList") : t("privilege.dbList")

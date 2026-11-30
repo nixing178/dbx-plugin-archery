@@ -4237,23 +4237,24 @@ button {
   cursor: default;
 }
 
+/* 12 列（申请工单）：编号/工单/实例/库/权限级别/结果集/有效期/状态/申请人/时间/组/操作 */
 .privilege-table th:nth-child(1) {
-  width: 12%;
+  width: 56px;
 }
 .privilege-table th:nth-child(2) {
-  width: 10%;
+  width: auto;
 }
 .privilege-table th:nth-child(3) {
   width: 10%;
 }
 .privilege-table th:nth-child(4) {
-  width: 8%;
+  width: 10%;
 }
 .privilege-table th:nth-child(5) {
-  width: 5%;
+  width: 8%;
 }
 .privilege-table th:nth-child(6) {
-  width: 8%;
+  width: 5%;
 }
 .privilege-table th:nth-child(7) {
   width: 7%;
@@ -4262,12 +4263,15 @@ button {
   width: 6%;
 }
 .privilege-table th:nth-child(9) {
-  width: 14%;
+  width: 5%;
 }
 .privilege-table th:nth-child(10) {
-  width: 8%;
+  width: 14%;
 }
 .privilege-table th:nth-child(11) {
+  width: 7%;
+}
+.privilege-table th:nth-child(12) {
   width: 12%;
 }
 
@@ -5830,35 +5834,38 @@ button {
   vertical-align: middle;
 }
 
-/* 10 列：工单/类型/发起人/状态/备份/时间/实例/库/组/操作 */
+/* 11 列：编号/工单/类型/发起人/状态/备份/时间/实例/库/组/操作 */
 .workflow-table th:nth-child(1) {
-  width: 17%;
+  width: 56px;
 }
 .workflow-table th:nth-child(2) {
-  width: 5%;
+  width: auto;
 }
 .workflow-table th:nth-child(3) {
-  width: 7%;
-}
-.workflow-table th:nth-child(4) {
-  width: 9%;
-}
-.workflow-table th:nth-child(5) {
   width: 5%;
 }
+.workflow-table th:nth-child(4) {
+  width: 7%;
+}
+.workflow-table th:nth-child(5) {
+  width: 9%;
+}
 .workflow-table th:nth-child(6) {
-  width: 13%;
+  width: 5%;
 }
 .workflow-table th:nth-child(7) {
-  width: 11%;
+  width: 12%;
 }
 .workflow-table th:nth-child(8) {
-  width: 11%;
+  width: 10%;
 }
 .workflow-table th:nth-child(9) {
   width: 10%;
 }
 .workflow-table th:nth-child(10) {
+  width: 9%;
+}
+.workflow-table th:nth-child(11) {
   width: 12%;
 }
 
@@ -8284,26 +8291,29 @@ button {
   cursor: default;
 }
 
-/* 7 列：标题 / 组 / 类型 / 申请人 / 申请时间 / 状态 / 操作 */
+/* 8 列：编号 / 标题 / 组 / 类型 / 申请人 / 申请时间 / 状态 / 操作 */
 .todo-table th:nth-child(1) {
-  width: 30%;
+  width: 56px;
 }
 .todo-table th:nth-child(2) {
-  width: 12%;
+  width: auto;
 }
 .todo-table th:nth-child(3) {
-  width: 13%;
+  width: 12%;
 }
 .todo-table th:nth-child(4) {
-  width: 10%;
+  width: 13%;
 }
 .todo-table th:nth-child(5) {
-  width: 15%;
-}
-.todo-table th:nth-child(6) {
   width: 9%;
 }
+.todo-table th:nth-child(6) {
+  width: 15%;
+}
 .todo-table th:nth-child(7) {
+  width: 8%;
+}
+.todo-table th:nth-child(8) {
   width: 11%;
 }
 
@@ -8702,7 +8712,8 @@ button {
 }
 
 /* 行内操作：常驻的描边小按钮，悬停转强调色 */
-.workflow-page .workflow-log {
+.workflow-page .workflow-log,
+.workflow-page .workflow-share {
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -8719,7 +8730,8 @@ button {
     border-color 0.12s ease;
 }
 
-.workflow-page .workflow-log:hover:not(:disabled) {
+.workflow-page .workflow-log:hover:not(:disabled),
+.workflow-page .workflow-share:hover:not(:disabled) {
   border-color: transparent;
   background: var(--accent-soft);
   color: var(--accent);
@@ -8837,35 +8849,38 @@ button {
   margin-top: 4px;
 }
 
-/* 10 列：工单/类型/发起人/状态/备份/发起时间/实例/库/组/操作 */
+/* 11 列：编号/工单/类型/发起人/状态/备份/发起时间/实例/库/组/操作 */
 .workflow-page .workflow-table th:nth-child(1) {
-  width: 18%;
+  width: 56px;
 }
 .workflow-page .workflow-table th:nth-child(2) {
-  width: 8%;
+  width: auto;
 }
 .workflow-page .workflow-table th:nth-child(3) {
-  width: 10%;
+  width: 8%;
 }
 .workflow-page .workflow-table th:nth-child(4) {
   width: 10%;
 }
 .workflow-page .workflow-table th:nth-child(5) {
-  width: 6%;
-}
-.workflow-page .workflow-table th:nth-child(6) {
-  width: 11%;
-}
-.workflow-page .workflow-table th:nth-child(7) {
   width: 10%;
 }
+.workflow-page .workflow-table th:nth-child(6) {
+  width: 6%;
+}
+.workflow-page .workflow-table th:nth-child(7) {
+  width: 11%;
+}
 .workflow-page .workflow-table th:nth-child(8) {
-  width: 9%;
+  width: 10%;
 }
 .workflow-page .workflow-table th:nth-child(9) {
-  width: 8%;
+  width: 9%;
 }
 .workflow-page .workflow-table th:nth-child(10) {
+  width: 8%;
+}
+.workflow-page .workflow-table th:nth-child(11) {
   width: 10%;
 }
 
@@ -8874,16 +8889,16 @@ button {
  * 标识符列匀过来；这几个列本来就会省略，收窄不影响判断。
  */
 @media (max-width: 1180px) {
-  .workflow-page .workflow-table th:nth-child(4) {
+  .workflow-page .workflow-table th:nth-child(5) {
     width: 13%;
   }
-  .workflow-page .workflow-table th:nth-child(7) {
+  .workflow-page .workflow-table th:nth-child(8) {
     width: 9%;
   }
-  .workflow-page .workflow-table th:nth-child(8) {
+  .workflow-page .workflow-table th:nth-child(9) {
     width: 8%;
   }
-  .workflow-page .workflow-table th:nth-child(9) {
+  .workflow-page .workflow-table th:nth-child(10) {
     width: 7%;
   }
 }
@@ -10302,37 +10317,41 @@ button {
   min-width: 1060px;
 }
 
+/* 12 列：编号/工单/实例/库/权限级别/结果集/有效期/状态/申请人/时间/组/操作 */
 .privilege-page .privilege-apply-table th:nth-child(1) {
-  width: 14%;
+  width: 56px;
 }
 .privilege-page .privilege-apply-table th:nth-child(2) {
-  width: 10%;
+  width: auto;
 }
 .privilege-page .privilege-apply-table th:nth-child(3) {
-  width: 12%;
+  width: 10%;
 }
 .privilege-page .privilege-apply-table th:nth-child(4) {
-  width: 6%;
+  width: 12%;
 }
 .privilege-page .privilege-apply-table th:nth-child(5) {
   width: 6%;
 }
 .privilege-page .privilege-apply-table th:nth-child(6) {
-  width: 8%;
+  width: 6%;
 }
 .privilege-page .privilege-apply-table th:nth-child(7) {
-  width: 9%;
-}
-.privilege-page .privilege-apply-table th:nth-child(8) {
   width: 8%;
 }
-.privilege-page .privilege-apply-table th:nth-child(9) {
+.privilege-page .privilege-apply-table th:nth-child(8) {
   width: 9%;
 }
+.privilege-page .privilege-apply-table th:nth-child(9) {
+  width: 8%;
+}
 .privilege-page .privilege-apply-table th:nth-child(10) {
-  width: 7%;
+  width: 9%;
 }
 .privilege-page .privilege-apply-table th:nth-child(11) {
+  width: 7%;
+}
+.privilege-page .privilege-apply-table th:nth-child(12) {
   width: 11%;
 }
 
@@ -10476,7 +10495,8 @@ button {
 }
 
 /* 行内操作：常驻描边小按钮，悬停转强调色 */
-.privilege-page .privilege-log-btn {
+.privilege-page .privilege-log-btn,
+.privilege-page .privilege-share {
   height: 24px;
   padding: 0 7px;
   border: 1px solid var(--border);
@@ -10486,7 +10506,8 @@ button {
   font-size: 11.5px;
 }
 
-.privilege-page .privilege-log-btn:hover:not(:disabled) {
+.privilege-page .privilege-log-btn:hover:not(:disabled),
+.privilege-page .privilege-share:hover:not(:disabled) {
   border-color: transparent;
   background: var(--accent-soft);
   color: var(--accent);
@@ -11644,4 +11665,15 @@ button {
   color: var(--fg-subtle);
   font-size: 11px;
   opacity: 0.85;
+}
+
+/* 编号列：左侧留出呼吸空间，右侧不浪费宽度，保证表头四个汉字仍完整显示。 */
+.workflow-page .workflow-table th:nth-child(1),
+.workflow-page .workflow-table td:nth-child(1),
+.privilege-page .privilege-apply-table th:nth-child(1),
+.privilege-page .privilege-apply-table td:nth-child(1),
+.todo-table th:nth-child(1),
+.todo-table td:nth-child(1) {
+  padding-left: 8px;
+  padding-right: 0;
 }

@@ -25,6 +25,7 @@ import {
 } from "../lib/workflow-detail";
 import { saveTextFile } from "../lib/download";
 import { writeClipboard } from "../lib/clipboard";
+import { buildWorkflowShareUrl } from "../lib/share";
 import type {
   SqlSubmitPrefill,
   SqlWorkflowRow,
@@ -39,6 +40,7 @@ import SqlWorkflowRollbackView from "./SqlWorkflowRollbackView.vue";
 
 const props = defineProps<{
   row: SqlWorkflowRow;
+  baseUrl: string;
 }>();
 
 const emit = defineEmits<{
@@ -182,6 +184,17 @@ function isStatusField(field: WorkflowInfoField): boolean {
 async function copySql(item: WorkflowGridRow): Promise<void> {
   const copied = await writeClipboard(item.sql);
   emit("toast", copied ? t("app.copied") : t("workflow.copyFailed"));
+}
+
+/** 头部快捷分享：复制当前工单在 Archery 网页端的详情直链。 */
+async function shareWorkflow(): Promise<void> {
+  const url = buildWorkflowShareUrl(props.baseUrl, props.row.id);
+  if (!url) {
+    emit("toast", t("workflow.shareFailed"));
+    return;
+  }
+  const copied = await writeClipboard(url);
+  emit("toast", copied ? t("workflow.shareCopied") : t("workflow.shareFailed"));
 }
 
 function levelLabel(level: number): string {
@@ -343,6 +356,9 @@ onMounted(load);
         <span class="spacer"></span>
         <button class="tool-btn" :title="t('app.refresh')" @click="load">
           <NavIcon name="refresh" :size="14" />
+        </button>
+        <button class="tool-btn" :title="t('workflow.share')" @click="shareWorkflow">
+          <NavIcon name="link" :size="14" />
         </button>
       </div>
 

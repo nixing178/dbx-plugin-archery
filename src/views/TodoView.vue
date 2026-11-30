@@ -3,6 +3,8 @@ import { computed, onMounted, ref } from "vue";
 import { archeryApi } from "../api";
 import { t } from "../i18n";
 import { describeError } from "../lib/errors";
+import { writeClipboard } from "../lib/clipboard";
+import { buildShareTooltip, buildTodoShareUrl } from "../lib/share";
 import {
   normalizeTodo,
   todoRowRange,
@@ -16,6 +18,10 @@ import type { PrivilegeApplyRow, SqlWorkflowRow, WorkflowTodoRow } from "../type
 import NavIcon from "../components/NavIcon.vue";
 import PrivilegeDetailView from "./PrivilegeDetailView.vue";
 import SqlWorkflowDetailView from "./SqlWorkflowDetailView.vue";
+
+const props = defineProps<{
+  baseUrl: string;
+}>();
 
 const emit = defineEmits<{
   toast: [text: string, error?: boolean];
@@ -119,6 +125,21 @@ async function openTodo(row: WorkflowTodoRow): Promise<void> {
   }
 }
 
+/** 行内快捷分享：复制待办审批入口直链，由 Archery 302 到对应工单详情。 */
+async function shareTodo(row: WorkflowTodoRow): Promise<void> {
+  const url = buildTodoShareUrl(props.baseUrl, row.auditId);
+  if (!url) {
+    emit("toast", t("workflow.shareFailed"), true);
+    return;
+  }
+  const copied = await writeClipboard(url);
+  emit("toast", copied ? t("workflow.shareCopied") : t("workflow.shareFailed"), !copied);
+}
+
+function titleTooltip(title: string, auditId: number): string {
+  return buildShareTooltip(title, buildTodoShareUrl(props.baseUrl, auditId));
+}
+
 /** 审核完成或从详情返回：该工单可能已不在待办里，回列表重新拉一次。 */
 function onDetailClosed(): void {
   sqlDetail.value = null;
@@ -133,6 +154,7 @@ onMounted(load);
   <SqlWorkflowDetailView
     v-if="sqlDetail"
     :row="sqlDetail"
+    :base-url="baseUrl"
     @back="onDetailClosed"
     @updated="onDetailClosed"
     @toast="(text) => emit('toast', text)"
@@ -141,6 +163,7 @@ onMounted(load);
   <PrivilegeDetailView
     v-else-if="privilegeDetail"
     :row="privilegeDetail"
+    :base-url="baseUrl"
     @back="onDetailClosed"
     @audited="onDetailClosed"
     @toast="(text) => emit('toast', text)"
@@ -197,6 +220,7 @@ onMounted(load);
             <table class="data-table todo-table" :class="{ compact: dense }">
               <thead>
                 <tr>
+                  <th>{{ t("todo.colAuditId") }}</th>
                   <th>{{ t("todo.colTitle") }}</th>
                   <th>{{ t("todo.colGroup") }}</th>
                   <th>{{ t("todo.colType") }}</th>
@@ -208,10 +232,11 @@ onMounted(load);
               </thead>
               <tbody>
                 <tr v-for="row in rows" :key="row.auditId">
+                  <td class="todo-id">{{ row.auditId }}</td>
                   <td class="todo-title-cell">
                     <button
                       class="privilege-title-link"
-                      :title="row.title"
+                      :title="titleTooltip(row.title, row.auditId)"
                       @click="openTodo(row)"
                     >
                       {{ row.title || "-" }}
@@ -236,6 +261,13 @@ onMounted(load);
                       @click="openTodo(row)"
                     >
                       {{ t("todo.audit") }}
+                    </button>
+                    <button
+                      class="btn btn-quiet btn-xs todo-share"
+                      :title="t('workflow.share')"
+                      @click="shareTodo(row)"
+                    >
+                      <NavIcon name="link" :size="12" />
                     </button>
                   </td>
                 </tr>
