@@ -7104,6 +7104,8 @@ button {
 .workflow-submit-editor {
   flex: 1;
   min-width: 0;
+  /* SQL 区固定高度：内容超出由 .cm-scroller 内部滚动，不随右栏表单撑高整页 */
+  height: 472px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -7129,6 +7131,11 @@ button {
 .workflow-submit-editor .editor-host {
   flex: 1;
   min-height: 0;
+}
+
+/* 长 SQL 在编辑区内部滚动，页面本身不跟着拉长 */
+.workflow-submit-editor .cm-scroller {
+  overflow-y: auto;
 }
 
 /* 编辑器工具条：左侧标识，右侧行数与字符数做成等宽胶囊 */
@@ -8236,6 +8243,13 @@ button {
 
   .workflow-submit-actions .btn {
     height: 30px;
+  }
+}
+
+/* 矮窗口下与主区 430px 对齐；窄屏仍用各自 320/300px，不被这里覆盖 */
+@media (max-height: 780px) and (min-width: 1001px) {
+  .workflow-submit-editor {
+    height: 430px;
   }
 }
 
