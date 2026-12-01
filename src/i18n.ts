@@ -571,6 +571,9 @@ const zh: Record<string, string> = {
   "picker.more": "还有 {n} 项，输入关键字继续筛选",
   "query.tipLimit": "查询结果行数限制见权限管理，会选择查询涉及表的最小limit值",
   "query.sectionTarget": "查询目标",
+  "query.group": "组",
+  "query.pickGroup": "请选择组",
+  "query.pickInstanceAfterGroup": "请先选择组",
   "query.fieldTable": "表",
   "editor.limit": "行数",
   "editor.limitMax": "max(最大限制行数)",
@@ -591,6 +594,10 @@ const zh: Record<string, string> = {
 
   "tabs.new": "新建查询",
   "tabs.close": "关闭标签",
+  "tabs.closeOthers": "关闭其他",
+  "tabs.closeLeft": "关闭左侧",
+  "tabs.closeRight": "关闭右侧",
+  "tabs.closeAll": "关闭全部",
   "tabs.untitled": "未命名查询",
 
   "result.title": "结果",
@@ -794,6 +801,7 @@ const zh: Record<string, string> = {
   "toast.stateSaved": "已保存",
   "toast.loadedHistory": "已载入历史 SQL",
   "toast.foreignTarget": "已清除 {n} 个不属于当前环境的查询目标",
+  "toast.staleGroup": "已清除 {n} 个失效资源组",
 };
 
 const en: Record<string, string> = {
@@ -1371,6 +1379,9 @@ const en: Record<string, string> = {
   "picker.more": "{n} more — type to narrow",
   "query.tipLimit": "Row caps follow the privilege settings and the smallest limit of the queried tables",
   "query.sectionTarget": "Target",
+  "query.group": "Group",
+  "query.pickGroup": "Select group",
+  "query.pickInstanceAfterGroup": "Select a group first",
   "query.fieldTable": "Table",
   "editor.limit": "Rows",
   "editor.limitMax": "max (row cap)",
@@ -1391,6 +1402,10 @@ const en: Record<string, string> = {
 
   "tabs.new": "New query",
   "tabs.close": "Close tab",
+  "tabs.closeOthers": "Close others",
+  "tabs.closeLeft": "Close left",
+  "tabs.closeRight": "Close right",
+  "tabs.closeAll": "Close all",
   "tabs.untitled": "Untitled query",
 
   "result.title": "Result",
@@ -1594,6 +1609,7 @@ const en: Record<string, string> = {
   "toast.stateSaved": "Saved",
   "toast.loadedHistory": "History SQL loaded",
   "toast.foreignTarget": "Cleared {n} query target(s) that do not exist in this environment",
+  "toast.staleGroup": "Removed {n} stale resource group(s)",
 };
 
 export const messages: Record<Locale, Record<string, string>> = {

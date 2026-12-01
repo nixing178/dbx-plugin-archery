@@ -11,6 +11,7 @@ import {
   isClosable,
   movePanel,
   nextResultIndex,
+  planBulkClose,
   systemPanels,
   targetResultPanel,
   type DescribeTarget,
@@ -191,5 +192,89 @@ describe("movePanel", () => {
       "panel-history",
     ]);
     expect(ids(movePanel(panels, "panel-message", "panel-result-2"))).toEqual(ids(panels));
+  });
+});
+
+describe("planBulkClose", () => {
+  const describeId = "panel-describe-demo-mysql-demo_shop-orders";
+  function mixedPanels(): PanelTab[] {
+    return [
+      ...initialPanels(),
+      createResultPanel(2),
+      createDescribePanel(target("demo_shop", "orders")),
+      createResultPanel(3),
+    ];
+  }
+
+  it("closes every other closable tab and activates the anchor", () => {
+    const plan = planBulkClose(
+      mixedPanels(),
+      "panel-result-1",
+      "panel-result-2",
+      "others",
+      isClosable,
+    );
+    expect(plan.closeIds).toEqual(["panel-result-1", describeId, "panel-result-3"]);
+    expect(plan.activeId).toBe("panel-result-2");
+  });
+
+  it("closes only closable tabs before the anchor and activates the anchor", () => {
+    const plan = planBulkClose(
+      mixedPanels(),
+      "panel-result-2",
+      "panel-result-3",
+      "left",
+      isClosable,
+    );
+    expect(plan.closeIds).toEqual(["panel-result-1", "panel-result-2", describeId]);
+    expect(plan.activeId).toBe("panel-result-3");
+  });
+
+  it("closes only closable tabs after the anchor and activates the anchor", () => {
+    const plan = planBulkClose(
+      mixedPanels(),
+      "panel-result-3",
+      "panel-result-2",
+      "right",
+      isClosable,
+    );
+    expect(plan.closeIds).toEqual([describeId, "panel-result-3"]);
+    expect(plan.activeId).toBe("panel-result-2");
+  });
+
+  it("closes every closable tab and falls back to the first pinned tab", () => {
+    const plan = planBulkClose(
+      mixedPanels(),
+      "panel-result-3",
+      "panel-result-3",
+      "all",
+      isClosable,
+    );
+    expect(plan.closeIds).toEqual([
+      "panel-result-1",
+      "panel-result-2",
+      describeId,
+      "panel-result-3",
+    ]);
+    expect(plan.activeId).toBe("panel-message");
+  });
+
+  it("returns an empty active id when no pinned tab remains", () => {
+    const outer = [{ id: "q1" }, { id: "q2" }, { id: "q3" }];
+    const plan = planBulkClose(outer, "q2", "q2", "all");
+    expect(plan.closeIds).toEqual(["q1", "q2", "q3"]);
+    expect(plan.activeId).toBe("");
+  });
+
+  it("does nothing when the anchor itself is not closable", () => {
+    const plan = planBulkClose(
+      mixedPanels(),
+      "panel-result-1",
+      "panel-message",
+      "all",
+      isClosable,
+    );
+    expect(plan.closeIds).toEqual([]);
+    expect(plan.activeId).toBe("panel-result-1");
   });
 });

@@ -1,5 +1,14 @@
 import type { DescribePanelTab, PanelTab, ResultPanelTab } from "../types";
 
+/** 右键批量关闭的动作。 */
+export type BulkCloseAction = "others" | "left" | "right" | "all";
+
+/** 批量关闭计划：统一产出待关闭 id 和关闭后的激活 id。 */
+export interface BulkClosePlan {
+  closeIds: string[];
+  activeId: string;
+}
+
 /** 打开表结构的目标：复用键就是这三项。 */
 export interface DescribeTarget {
   instanceName: string;
@@ -154,4 +163,39 @@ export function movePanel(panels: PanelTab[], sourceId: string, targetId: string
   const at = next.findIndex((panel) => panel.id === targetId);
   next.splice(at < 0 ? next.length : at, 0, source);
   return next;
+}
+
+/**
+ * 计算批量关闭计划：只有 closable 项会被关闭，固定页签不参与。
+ * 锚点存活时激活锚点；锚点也被关掉时退回剩余的第一项（外层可由调用方重置）。
+ */
+export function planBulkClose<T extends { id: string }>(
+  items: T[],
+  activeId: string,
+  anchorId: string,
+  action: BulkCloseAction,
+  isClosable: (item: T) => boolean = () => true,
+): BulkClosePlan {
+  const anchorIndex = items.findIndex((item) => item.id === anchorId);
+  if (anchorIndex < 0 || !isClosable(items[anchorIndex])) {
+    return { closeIds: [], activeId };
+  }
+
+  const closeIds: string[] = [];
+  items.forEach((item, index) => {
+    if (!isClosable(item)) return;
+    const shouldClose =
+      action === "all" ||
+      (action === "others" && index !== anchorIndex) ||
+      (action === "left" && index < anchorIndex) ||
+      (action === "right" && index > anchorIndex);
+    if (shouldClose) closeIds.push(item.id);
+  });
+
+  const closed = new Set(closeIds);
+  const remaining = items.filter((item) => !closed.has(item.id));
+  const nextActiveId = closed.has(anchorId)
+    ? (remaining.find((item) => item.id === activeId)?.id ?? remaining[0]?.id ?? "")
+    : anchorId;
+  return { closeIds, activeId: nextActiveId };
 }

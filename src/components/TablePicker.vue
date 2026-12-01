@@ -51,7 +51,6 @@ function onInput(): void {
 function pick(name: string | undefined): void {
   if (!name) return;
   opened.value = false;
-  keyword.value = "";
   cursor.value = -1;
   emit("select", name);
 }

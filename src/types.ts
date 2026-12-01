@@ -405,6 +405,8 @@ export interface DashboardPayload {
 export interface QueryTab {
   id: string;
   title: string;
+  /** 查询目标所属资源组；空串表示使用全部可见实例。 */
+  groupName: string;
   instanceName: string;
   dbName: string;
   sql: string;
@@ -481,7 +483,9 @@ export interface SessionKeepAlive {
 }
 
 export interface UiState {
-  tabs: Array<Pick<QueryTab, "title" | "instanceName" | "dbName" | "sql" | "limitNum">>;
+  tabs: Array<
+    Pick<QueryTab, "title" | "groupName" | "instanceName" | "dbName" | "sql" | "limitNum">
+  >;
   activeIndex: number;
   sidebarWidth?: number;
   editorHeight?: number;
@@ -497,6 +501,7 @@ export function createTab(patch: Partial<QueryTab> = {}): QueryTab {
   return {
     id: `tab-${index}`,
     title: "",
+    groupName: "",
     instanceName: "",
     dbName: "",
     sql: "",

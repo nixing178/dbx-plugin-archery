@@ -20,6 +20,12 @@ import {
 import { parseRangeLabel } from "./lib/dashboard";
 import { presetRangeWithOffset } from "./lib/date-range";
 import {
+  applyGroupChange,
+  pruneGroupTarget,
+  queryInstanceSource,
+  requireGroupTarget,
+} from "./lib/query-target";
+import {
   MESSAGE_PANEL_ID,
   appendPanel,
   closePanel,
@@ -30,7 +36,9 @@ import {
   isClosable,
   movePanel,
   nextResultIndex,
+  planBulkClose,
   targetResultPanel,
+  type BulkCloseAction,
 } from "./lib/panels";
 import {
   explainSql,
@@ -89,6 +97,11 @@ const plugin = window.dbxPlugin;
 const connectionName = ref("Archery");
 const overview = ref<Overview | null>(null);
 const instances = ref<InstanceItem[]>([]);
+const queryGroups = ref<string[]>([]);
+const queryGroupsLoaded = ref(false);
+const queryGroupsLoading = ref(false);
+const groupInstancesCache = ref<Record<string, InstanceItem[]>>({});
+const groupInstancesPending = ref<Record<string, boolean>>({});
 const tabs = ref<QueryTab[]>([createTab()]);
 const activeIndex = ref(0);
 const booting = ref(true);
@@ -267,6 +280,104 @@ function closeResultTab(): void {
   closePanelTab(activePanel.value.id);
 }
 
+type TabMenuScope = "query" | "panel";
+interface TabMenuState {
+  open: boolean;
+  scope: TabMenuScope;
+  targetId: string;
+  x: number;
+  y: number;
+}
+
+const tabMenu = ref<TabMenuState>({ open: false, scope: "query", targetId: "", x: 0, y: 0 });
+const tabMenuElement = ref<HTMLElement | null>(null);
+const bulkCloseActions = [
+  { action: "others", label: "tabs.closeOthers" },
+  { action: "left", label: "tabs.closeLeft" },
+  { action: "right", label: "tabs.closeRight" },
+  { action: "all", label: "tabs.closeAll" },
+] as const satisfies ReadonlyArray<{ action: BulkCloseAction; label: string }>;
+
+const bulkCloseDisabled = computed<Record<BulkCloseAction, boolean>>(() => {
+  const state = { others: false, left: false, right: false, all: false };
+  const menu = tabMenu.value;
+  if (!menu.open) return state;
+
+  const items: Array<{ id: string }> =
+    menu.scope === "query" ? tabs.value : active.value.panels;
+  const anchorIndex = items.findIndex((item) => item.id === menu.targetId);
+  if (anchorIndex < 0) return state;
+  const closableAt = (index: number) =>
+    menu.scope === "query" || isClosable(active.value.panels[index] as PanelTab);
+  const closableIndexes = items.map((_, index) => index).filter(closableAt);
+
+  state.others = !closableIndexes.some((index) => index !== anchorIndex);
+  state.left = !closableIndexes.some((index) => index < anchorIndex);
+  state.right = !closableIndexes.some((index) => index > anchorIndex);
+  state.all = closableIndexes.length === 0;
+  return state;
+});
+
+function openTabMenu(scope: TabMenuScope, id: string, event: MouseEvent): void {
+  if (scope === "panel") {
+    const panel = active.value.panels.find((item) => item.id === id);
+    if (!panel || !isClosable(panel)) return;
+  }
+  tabMenu.value = {
+    open: true,
+    scope,
+    targetId: id,
+    x: Math.max(8, Math.min(event.clientX, window.innerWidth - 156)),
+    y: Math.max(8, Math.min(event.clientY, window.innerHeight - 152)),
+  };
+}
+
+function closeTabMenu(): void {
+  if (tabMenu.value.open) tabMenu.value = { ...tabMenu.value, open: false };
+}
+
+function onDocumentPointerDown(event: PointerEvent): void {
+  if (tabMenuElement.value?.contains(event.target as Node)) return;
+  closeTabMenu();
+}
+
+function applyBulkClose(action: BulkCloseAction): void {
+  const menu = tabMenu.value;
+  if (!menu.open) return;
+  closeTabMenu();
+
+  if (menu.scope === "query") {
+    const plan = planBulkClose(tabs.value, active.value.id, menu.targetId, action);
+    if (plan.closeIds.length === 0) return;
+    if (action === "all") {
+      tabs.value = [createTab()];
+      activeIndex.value = 0;
+    } else {
+      const closed = new Set(plan.closeIds);
+      tabs.value = tabs.value.filter((tab) => !closed.has(tab.id));
+      activeIndex.value = Math.max(
+        0,
+        tabs.value.findIndex((tab) => tab.id === plan.activeId),
+      );
+      selectTab(activeIndex.value);
+    }
+  } else {
+    const tab = active.value;
+    const plan = planBulkClose(
+      tab.panels,
+      tab.activePanel,
+      menu.targetId,
+      action,
+      isClosable,
+    );
+    if (plan.closeIds.length === 0) return;
+    const closed = new Set(plan.closeIds);
+    tab.panels = tab.panels.filter((panel) => !closed.has(panel.id));
+    tab.activePanel = plan.activeId || tab.panels[0]?.id || "";
+  }
+  persist();
+}
+
 /** 载入历史后回到结果 tab：没有就补一条，避免停留在消息 / 查询历史页。 */
 function activateLatestResult(tab: QueryTab): void {
   tab.activePanel = ensureResultPanel(tab).id;
@@ -278,19 +389,6 @@ const limitOptions = [100, 500, 1000, -1];
 function limitOptionLabel(value: number): string {
   return value < 0 ? t("editor.limitMax") : String(value);
 }
-
-/** 面板标题栏上的当前查询目标：实例 / 库，未选实例时退回提示文案。 */
-const targetPath = computed(() => {
-  const tab = active.value;
-  if (!tab?.instanceName) return t("editor.pickInstance");
-  return tab.dbName ? `${tab.instanceName} / ${tab.dbName}` : tab.instanceName;
-});
-/** 目标完整度只影响小圆点颜色：未选 / 只选实例 / 实例+库。 */
-const targetState = computed<"empty" | "partial" | "ready">(() => {
-  const tab = active.value;
-  if (!tab?.instanceName) return "empty";
-  return tab.dbName ? "ready" : "partial";
-});
 
 /** 空串表示当前页不归属任何菜单项（待办列表）。 */
 const navActive = computed<NavKey | "">(() => activeNav(route.value));
@@ -383,13 +481,26 @@ const dbOptions = computed<ResourceItem[]>(() => {
   if (!name) return [];
   return dbCache.value[name] ?? [];
 });
+/** 选组后实例候选来自该组；未选组仍用全部可见实例。 */
+const groupInstanceList = computed(() => {
+  const groupName = active.value?.groupName ?? "";
+  return groupName ? (groupInstancesCache.value[groupName] ?? []) : [];
+});
+const instanceSource = computed(() =>
+  queryInstanceSource(active.value.groupName, instances.value, groupInstanceList.value),
+);
 /** 实例下拉按数据库类型分组；库下拉仍是扁平名字，都由 PickerSelect 过滤与窗口化。 */
-const instanceGroups = computed(() => groupInstancesByDbType(instances.value));
+const instanceGroups = computed(() => groupInstancesByDbType(instanceSource.value));
 const dbNames = computed(() => dbOptions.value.map((item) => item.name));
 /** 正在拉库清单的实例：下拉里显示加载态，避免打开时是空的。 */
 const dbPending = ref<Record<string, boolean>>({});
 const dbLoading = computed(() => Boolean(dbPending.value[active.value?.instanceName ?? ""]));
 const instancesLoading = ref(false);
+const instanceLoading = computed(
+  () =>
+    instancesLoading.value ||
+    Boolean(groupInstancesPending.value[active.value?.groupName ?? ""]),
+);
 
 function parseRouteKey(value: string): Route | null {
   switch (value) {
@@ -622,7 +733,9 @@ async function loadWorkspace(): Promise<void> {
     otp.value.user = overview.value?.username ?? "";
     instances.value = await archeryApi.instances();
     bootError.value = "";
+    await loadQueryGroups();
     await restoreState();
+    if (active.value.groupName) await ensureGroupInstances(active.value.groupName);
     await ensureDbOptions(active.value.instanceName);
     void loadAnnouncement();
     void loadDashboard();
@@ -681,7 +794,7 @@ async function ensureDbOptions(instanceName: string): Promise<void> {
   if (!instanceName || dbCache.value[instanceName] || dbPending.value[instanceName]) return;
   dbPending.value[instanceName] = true;
   try {
-    const instance = instances.value.find((item) => item.name === instanceName);
+    const instance = instanceSource.value.find((item) => item.name === instanceName);
     dbCache.value[instanceName] = await archeryApi.resources({
       instanceName,
       instanceId: instance?.id,
@@ -710,6 +823,52 @@ async function ensureInstances(): Promise<void> {
   } finally {
     instancesLoading.value = false;
   }
+}
+
+/** 组下拉复用权限申请页的当前用户资源组；失败时静默降级为空，不阻塞工作台。 */
+async function loadQueryGroups(): Promise<void> {
+  if (queryGroupsLoaded.value || queryGroupsLoading.value) return;
+  queryGroupsLoading.value = true;
+  try {
+    queryGroups.value = await archeryApi.privilegeOptions();
+    queryGroupsLoaded.value = true;
+  } catch {
+    queryGroups.value = [];
+  } finally {
+    queryGroupsLoading.value = false;
+  }
+}
+
+/** 组内实例按需加载并按组名缓存；组快速切换时各请求写回各自的缓存键。 */
+async function ensureGroupInstances(groupName: string): Promise<void> {
+  const name = groupName.trim();
+  if (!name || groupInstancesCache.value[name] || groupInstancesPending.value[name]) return;
+  groupInstancesPending.value[name] = true;
+  try {
+    groupInstancesCache.value[name] = await archeryApi.privilegeInstances({ groupName: name });
+  } catch (error) {
+    toast(describeError(error), true);
+  } finally {
+    groupInstancesPending.value[name] = false;
+  }
+}
+
+function openInstanceOptions(): void {
+  if (active.value.groupName) void ensureGroupInstances(active.value.groupName);
+  else void ensureInstances();
+}
+
+/** 换组即换实例候选域：实例与库强制重选，SQL、结果页签与查询历史保持不动。 */
+async function onGroupPick(name: string): Promise<void> {
+  const tab = active.value;
+  const next = applyGroupChange(tab, name);
+  if (next === tab) return;
+  tab.groupName = next.groupName;
+  tab.instanceName = next.instanceName;
+  tab.dbName = next.dbName;
+  tableOptions.value = [];
+  if (tab.groupName) await ensureGroupInstances(tab.groupName);
+  persist();
 }
 
 async function submitOtp(code: string): Promise<void> {
@@ -905,6 +1064,8 @@ function applyFavorite(): void {
   const tab = active.value;
   tab.sql = row.sql;
   if (row.alias) tab.title = row.alias;
+  // 历史 / 收藏记录不带资源组：清掉组约束，避免目标实例不在当前组内。
+  tab.groupName = "";
   if (row.instanceName) tab.instanceName = row.instanceName;
   if (row.dbName) tab.dbName = row.dbName;
   activateLatestResult(tab);
@@ -999,6 +1160,8 @@ async function fetchDescribe(instance: InstanceItem, panel: DescribePanelTab): P
 function loadHistory(row: QueryLogRow): void {
   const tab = active.value;
   tab.sql = row.sql;
+  // 历史记录不带资源组：清掉组约束，避免目标实例不在当前组内。
+  tab.groupName = "";
   if (row.instanceName) tab.instanceName = row.instanceName;
   if (row.dbName) tab.dbName = row.dbName;
   activateLatestResult(tab);
@@ -1018,6 +1181,7 @@ async function copy(text: string, label: string): Promise<void> {
 
 function addTab(): void {
   const tab = createTab({
+    groupName: active.value.groupName,
     instanceName: active.value.instanceName,
     dbName: active.value.dbName,
   });
@@ -1039,6 +1203,7 @@ function closeTab(index: number): void {
 
 function selectTab(index: number): void {
   activeIndex.value = index;
+  if (active.value.groupName) void ensureGroupInstances(active.value.groupName);
   void ensureDbOptions(active.value.instanceName);
   void loadTableOptions();
 }
@@ -1074,7 +1239,17 @@ async function restoreState(): Promise<void> {
       );
       // 别的环境遗留 / 本环境已下线的实例：清掉目标但保留 SQL，避免页签指向不存在的实例。
       const pruned = pruneTabTargets(restored, instances.value.map((item) => item.name));
-      tabs.value = pruned.tabs;
+      // 先选组是硬约束：旧状态里无组却残留实例 / 库时一并清掉，SQL 与结果页签保留。
+      tabs.value = pruned.tabs.map((tab) => requireGroupTarget(tab));
+      if (queryGroupsLoaded.value) {
+        let droppedGroups = 0;
+        tabs.value = tabs.value.map((tab) => {
+          const result = pruneGroupTarget(tab, queryGroups.value);
+          if (result.dropped) droppedGroups += 1;
+          return requireGroupTarget(result.tab);
+        });
+        if (droppedGroups > 0) toast(t("toast.staleGroup", { n: droppedGroups }));
+      }
       activeIndex.value = Math.min(Math.max(0, state.activeIndex ?? 0), tabs.value.length - 1);
       if (pruned.dropped > 0) toast(t("toast.foreignTarget", { n: pruned.dropped }));
     }
@@ -1104,6 +1279,7 @@ function persist(): void {
     const state: UiState = {
       tabs: tabs.value.map((tab) => ({
         title: tab.title,
+        groupName: tab.groupName,
         instanceName: tab.instanceName,
         dbName: tab.dbName,
         sql: tab.sql,
@@ -1160,6 +1336,10 @@ function dragSidebar(event: MouseEvent): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape" && tabMenu.value.open) {
+    closeTabMenu();
+    return;
+  }
   if (!(event.ctrlKey || event.metaKey) || event.key !== "Enter") return;
   if (route.value.page !== "query") return;
   const target = event.target as HTMLElement | null;
@@ -1170,6 +1350,7 @@ function onKeydown(event: KeyboardEvent): void {
 
 onMounted(async () => {
   window.addEventListener("keydown", onKeydown);
+  window.addEventListener("pointerdown", onDocumentPointerDown);
   document.addEventListener("visibilitychange", onVisibilityChange);
   // 宿主在 ready 之后才填充 context，必须先 await，否则 connectionId 读到空值。
   await plugin?.ready;
@@ -1184,6 +1365,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown);
+  window.removeEventListener("pointerdown", onDocumentPointerDown);
   document.removeEventListener("visibilitychange", onVisibilityChange);
   stopSessionKeepAlive();
   if (saveTimer) clearTimeout(saveTimer);
@@ -1307,6 +1489,7 @@ watch(
                     class="panel-head-tab"
                     :class="{ active: index === activeIndex }"
                     @click="selectTab(index)"
+                    @contextmenu.prevent="openTabMenu('query', tab.id, $event)"
                   >
                     <span class="tab-name">{{ tabLabel(tab) }}</span>
                     <button
@@ -1324,27 +1507,17 @@ watch(
 
                 <span class="spacer"></span>
 
-                <span
-                  class="query-target"
-                  :class="`is-${targetState}`"
-                  :title="targetPath"
-                >
-                  <span class="query-target-dot"></span>
-                  <span class="query-target-text">{{ targetPath }}</span>
-                </span>
-
                 <span v-if="overview?.readOnly" class="query-flag">
                   {{ t("app.readOnly") }}
                 </span>
 
                 <button
                   class="btn btn-default btn-xs query-tool"
-                  :class="{ 'is-on': resourceOpen }"
-                  :title="t('nav.resources')"
-                  @click="resourceOpen = !resourceOpen"
+                  :title="t('editor.clear')"
+                  @click="active.sql = ''"
                 >
-                  <NavIcon name="database" :size="12" />
-                  <span>{{ t("nav.resources") }}</span>
+                  <NavIcon name="trash" :size="12" />
+                  <span>{{ t("editor.clear") }}</span>
                 </button>
 
                 <label class="head-select" :title="t('editor.favorites')">
@@ -1373,11 +1546,12 @@ watch(
 
                 <button
                   class="btn btn-default btn-xs query-tool"
-                  :title="t('editor.clear')"
-                  @click="active.sql = ''"
+                  :class="{ 'is-on': resourceOpen }"
+                  :title="t('nav.resources')"
+                  @click="resourceOpen = !resourceOpen"
                 >
-                  <NavIcon name="trash" :size="12" />
-                  <span>{{ t("editor.clear") }}</span>
+                  <NavIcon name="database" :size="12" />
+                  <span>{{ t("nav.resources") }}</span>
                 </button>
               </div>
 
@@ -1398,15 +1572,33 @@ watch(
                     </div>
 
                     <div class="config-field">
+                      <span class="config-field-label">{{ t("query.group") }}</span>
+                      <PickerSelect
+                        :model-value="active.groupName"
+                        :options="queryGroups"
+                        :placeholder="t('query.pickGroup')"
+                        :loading="queryGroupsLoading"
+                        clearable
+                        @update:model-value="onGroupPick"
+                        @open="loadQueryGroups"
+                      />
+                    </div>
+
+                    <div class="config-field">
                       <span class="config-field-label">{{ t("editor.instance") }}</span>
                       <PickerSelect
                         :model-value="active.instanceName"
                         :groups="instanceGroups"
-                        :placeholder="t('editor.pickInstance')"
-                        :loading="instancesLoading"
+                        :placeholder="
+                          active.groupName
+                            ? t('editor.pickInstance')
+                            : t('query.pickInstanceAfterGroup')
+                        "
+                        :loading="instanceLoading"
+                        :disabled="!active.groupName"
                         clearable
                         @update:model-value="onInstancePick"
-                        @open="ensureInstances"
+                        @open="openInstanceOptions"
                       />
                     </div>
 
@@ -1496,6 +1688,7 @@ watch(
                       }"
                       :draggable="isClosable(panel)"
                       @click="activatePanel(panel.id)"
+                      @contextmenu.prevent="openTabMenu('panel', panel.id, $event)"
                       @dragstart="dragPanel(panel.id, $event)"
                       @dragover.prevent
                       @drop="dropPanel(panel.id)"
@@ -1665,6 +1858,25 @@ watch(
       @close="changePasswordOpen = false"
       @toast="(text, isError) => toast(text, isError)"
     />
+
+    <div
+      v-if="tabMenu.open"
+      ref="tabMenuElement"
+      class="tab-context-menu"
+      :style="{ left: `${tabMenu.x}px`, top: `${tabMenu.y}px` }"
+      @click.stop
+      @contextmenu.prevent
+    >
+      <button
+        v-for="item in bulkCloseActions"
+        :key="item.action"
+        type="button"
+        :disabled="bulkCloseDisabled[item.action]"
+        @click="applyBulkClose(item.action)"
+      >
+        {{ t(item.label) }}
+      </button>
+    </div>
 
     <div class="toasts">
       <div v-for="item in toasts" :key="item.id" class="toast" :class="{ error: item.error }">

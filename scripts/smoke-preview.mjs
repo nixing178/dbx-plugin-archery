@@ -295,22 +295,49 @@ checks.editor = (await page.locator(".cm-editor").count()) > 0;
 checks.instanceTreeHidden = (await page.locator(".tree-row").count()) === 0;
 checks.configPane = (await page.locator(".query-config").count()) === 1;
 checks.configActions = (await page.locator(".config-actions .btn").count()) === 3;
+checks.headerToolOrder = await page.evaluate(() => {
+  const head = document.querySelector(".panel-heading-tabs");
+  const clear = head?.querySelector('button.query-tool[title="清空"]');
+  const favorites = head?.querySelector(".head-select");
+  const resources = head?.querySelector('button.query-tool[title="实例资源"]');
+  return Boolean(
+    clear &&
+      favorites &&
+      resources &&
+      clear.compareDocumentPosition(favorites) & Node.DOCUMENT_POSITION_FOLLOWING &&
+      favorites.compareDocumentPosition(resources) & Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+});
 
-// 实例 / 库改成可搜索下拉（原生 select 在宿主 iframe 里首次点击常常只拿到焦点不弹面板，
-// 候选多时一次铺开也会卡）：点一下就开、输入收窄、选中后库跟着可用
+// 组 / 实例 / 库改成可搜索下拉（原生 select 在宿主 iframe 里首次点击常常只拿到焦点不弹面板，
+// 候选多时一次铺开也会卡）：先选组解锁实例，点一下就开、输入收窄、选中后库跟着可用
 const targetPickers = page.locator(".query-config .picker-trigger");
-checks.targetPickers = (await targetPickers.count()) === 2;
-await targetPickers.nth(0).click();
+checks.targetPickers = (await targetPickers.count()) === 3;
+const queryGroupPicker = targetPickers.nth(0);
+checks.instanceDisabledBeforeGroup =
+  (await targetPickers.nth(1).getAttribute("aria-disabled")) === "true";
+await queryGroupPicker.click();
+await page.waitForTimeout(300);
+checks.queryGroupOptions = await page.evaluate(() => {
+  const names = Array.from(document.querySelectorAll(".picker-item-name")).map((node) =>
+    node.textContent.trim(),
+  );
+  return names.join(",") === "Demo-Group-A,Demo-Group-B,Demo-Group-C";
+});
+await page.locator(".picker-item", { hasText: "Demo-Group-A" }).first().click();
+await page.waitForTimeout(500);
+checks.instanceEnabledAfterGroup =
+  (await targetPickers.nth(1).getAttribute("aria-disabled")) === "false";
+await targetPickers.nth(1).click();
 await page.waitForTimeout(400);
 checks.instancePickerOpens = (await page.locator(".picker-pop").count()) === 1;
 checks.instancePickerOptions = (await page.locator(".picker-item").count()) > 1;
-// 实例下拉按 dbType 分组：组头按实例数降序、同数按类型名升序（mysql=14 / doris=3 / pgsql=1 / redis=1），
-// 每组计数与实际条目一致
+// 组内实例仍按 dbType 分组：Demo-Group-A 是 mysql=2 / pgsql=1
 checks.instancePickerGroups = await page.evaluate(() => {
   const labels = Array.from(document.querySelectorAll(".picker-pop .picker-group-label")).map(
     (node) => node.textContent.trim(),
   );
-  return labels.join(",") === "mysql,doris,pgsql,redis";
+  return labels.join(",") === "mysql,pgsql";
 });
 checks.instancePickerGroupCounts = await page.evaluate(() => {
   const heads = Array.from(document.querySelectorAll(".picker-pop .picker-group-head"));
@@ -342,14 +369,50 @@ checks.instancePickerFilteredGroup = await page.evaluate(() => {
 });
 await page.locator(".picker-item").first().click();
 await page.waitForTimeout(900);
-checks.instancePicked = (await targetPickers.nth(0).innerText()).includes("demo-mysql");
-await targetPickers.nth(1).click();
+checks.instancePicked = (await targetPickers.nth(1).innerText()).includes("demo-mysql");
+await targetPickers.nth(2).click();
 await page.waitForTimeout(700);
 checks.dbPickerOptions = (await page.locator(".picker-item").count()) > 0;
 await page.locator(".picker-item", { hasText: "demo_shop" }).first().click();
 await page.waitForTimeout(900);
-checks.dbPicked = (await targetPickers.nth(1).innerText()).includes("demo_shop");
+checks.dbPicked = (await targetPickers.nth(2).innerText()).includes("demo_shop");
 checks.tableReadyAfterPick = await page.locator(".table-picker-input").isEnabled();
+
+// 组切换：实例 / 库强制重选，实例候选收窄到新组；清空组后实例重新锁定
+await queryGroupPicker.click();
+await page.waitForTimeout(200);
+await page.locator(".picker-item", { hasText: "Demo-Group-B" }).first().click();
+await page.waitForTimeout(600);
+checks.queryGroupPickClearsTarget =
+  (await queryGroupPicker.innerText()).includes("Demo-Group-B") &&
+  (await targetPickers.nth(1).innerText()).includes("请选择实例") &&
+  (await targetPickers.nth(2).innerText()).includes("请选择数据库");
+await targetPickers.nth(1).click();
+await page.waitForTimeout(300);
+const groupedInstanceNames = await page.locator(".picker-item-name").allInnerTexts();
+checks.queryGroupNarrowsInstances =
+  groupedInstanceNames.some((name) => name.includes("demo-order-rw")) &&
+  groupedInstanceNames.length <= 3;
+await page.keyboard.press("Escape");
+await queryGroupPicker.locator(".picker-clear").click();
+await page.waitForTimeout(200);
+checks.queryGroupClearLocksInstance =
+  (await targetPickers.nth(1).getAttribute("aria-disabled")) === "true" &&
+  (await targetPickers.nth(1).innerText()).includes("请先选择组");
+// 还原后续用例依赖的 demo-mysql / demo_shop 目标
+await queryGroupPicker.click();
+await page.waitForTimeout(200);
+await page.locator(".picker-item", { hasText: "Demo-Group-A" }).first().click();
+await page.waitForTimeout(500);
+await targetPickers.nth(1).click();
+await page.locator(".picker-search-input").fill("demo-mysql");
+await page.waitForTimeout(250);
+await page.locator(".picker-item").first().click();
+await page.waitForTimeout(600);
+await targetPickers.nth(2).click();
+await page.waitForTimeout(400);
+await page.locator(".picker-item", { hasText: "demo_shop" }).first().click();
+await page.waitForTimeout(600);
 await page.screenshot({ path: "preview/smoke-target-picker.png", fullPage: true });
 // 「行数」跟实例 / 库 / 表同组，排在表下面；底部执行区只剩按钮与提示
 checks.configLimitGrouped = await page.evaluate(() => {
@@ -503,8 +566,12 @@ checks.tableDropdown =
   (await page.locator(".table-options").boundingBox()).height > 100 &&
   (await page.locator(".table-option.active").count()) === 1;
 await page.screenshot({ path: "preview/smoke-tables.png", fullPage: true });
+await page.locator(".table-picker-input").fill("orders");
+await page.waitForTimeout(250);
 await page.locator(".table-option", { hasText: "orders" }).first().click();
 await page.waitForSelector(".ddl-body", { timeout: 6000 });
+checks.tableSearchKeptAfterPick =
+  (await page.locator(".table-picker-input").inputValue()) === "orders";
 checks.structurePanel = (await page.locator(".result-panel").innerText()).includes("CREATE TABLE");
 checks.ddlTab = (await page.locator(".nav-tab", { hasText: "orders" }).count()) > 0;
 checks.ddlMeta = (await page.locator(".result-panel").innerText()).includes("查询时间");
