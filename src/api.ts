@@ -30,14 +30,34 @@ import type {
   WorkflowTodoTarget,
 } from "./types";
 import { writeClipboard } from "./lib/clipboard";
+import { clearPageState } from "./lib/page-state";
+import { RequestCache } from "./lib/request-cache";
 
 const CONNECT_TIMEOUT = 30_000;
 const QUERY_TIMEOUT = 180_000;
 
 let connectionId = "";
+/** 只缓存下拉/字典等只读元数据；切换连接时整体失效。 */
+const metadataCache = new RequestCache();
+
+type CacheOptions = { force?: boolean };
+
+function cacheKey(method: string, params: Record<string, unknown>): string {
+  const stable = Object.keys(params)
+    .sort()
+    .map((key) => `${key}=${JSON.stringify(params[key])}`)
+    .join("&");
+  return `${connectionId}|${method}|${stable}`;
+}
+
+export function clearRequestCache(): void {
+  metadataCache.clear();
+}
 
 export function setConnectionId(id: string | undefined): void {
   connectionId = id ?? "";
+  metadataCache.clear();
+  clearPageState();
 }
 
 export function getConnectionId(): string {
@@ -193,20 +213,29 @@ export const archeryApi = {
     return result.instances ?? [];
   },
 
-  async resources(params: {
-    instanceName: string;
-    instanceId?: number;
-    resourceType: "database" | "schema" | "table" | "column";
-    dbName?: string;
-    schemaName?: string;
-    tbName?: string;
-  }): Promise<ResourceItem[]> {
-    const result = await invoke<{ resources: ResourceItem[] }>(
-      "archery/resources",
-      params,
-      60_000,
+  async resources(
+    params: {
+      instanceName: string;
+      instanceId?: number;
+      resourceType: "database" | "schema" | "table" | "column";
+      dbName?: string;
+      schemaName?: string;
+      tbName?: string;
+    },
+    options?: CacheOptions,
+  ): Promise<ResourceItem[]> {
+    return metadataCache.get(
+      cacheKey("resources", params),
+      async () => {
+        const result = await invoke<{ resources: ResourceItem[] }>(
+          "archery/resources",
+          params,
+          60_000,
+        );
+        return result.resources ?? [];
+      },
+      options?.force,
     );
-    return result.resources ?? [];
   },
 
   /**
@@ -214,29 +243,50 @@ export const archeryApi = {
    * 注释来自 Archery `/data_dictionary/table_list/`（instance_resource 只有表名）；
    * 账号没有该菜单权限时 commentAvailable=false，表名照常返回。
    */
-  dictTables(params: {
-    instanceName: string;
-    instanceId?: number;
-    dbName: string;
-    dbType?: string;
-  }): Promise<{ tables: DictionaryTable[]; commentAvailable: boolean }> {
-    return invoke<{ tables: DictionaryTable[]; commentAvailable: boolean }>(
-      "archery/dictTables",
-      params,
-      60_000,
+  dictTables(
+    params: {
+      instanceName: string;
+      instanceId?: number;
+      dbName: string;
+      dbType?: string;
+    },
+    options?: CacheOptions,
+  ): Promise<{ tables: DictionaryTable[]; commentAvailable: boolean }> {
+    return metadataCache.get(
+      cacheKey("dictTables", params),
+      () =>
+        invoke<{ tables: DictionaryTable[]; commentAvailable: boolean }>(
+          "archery/dictTables",
+          params,
+          60_000,
+        ),
+      options?.force,
     );
   },
 
   /** 表元数据：表信息 / 列信息 / 索引信息 / 建表语句。 */
-  async tableMeta(params: {
-    instanceName: string;
-    instanceId?: number;
-    dbName: string;
-    tbName: string;
-    dbType?: string;
-  }): Promise<TableMetadata> {
-    const result = await invoke<{ meta: TableMetadata }>("archery/tableMeta", params, 60_000);
-    return result.meta;
+  async tableMeta(
+    params: {
+      instanceName: string;
+      instanceId?: number;
+      dbName: string;
+      tbName: string;
+      dbType?: string;
+    },
+    options?: CacheOptions,
+  ): Promise<TableMetadata> {
+    return metadataCache.get(
+      cacheKey("tableMeta", params),
+      async () => {
+        const result = await invoke<{ meta: TableMetadata }>(
+          "archery/tableMeta",
+          params,
+          60_000,
+        );
+        return result.meta;
+      },
+      options?.force,
+    );
   },
 
   async describe(params: {
@@ -595,41 +645,65 @@ export const archeryApi = {
   },
 
   /** 提交弹窗的组下拉（带 group_id）与备份开关。 */
-  async sqlSubmitOptions(): Promise<{
+  async sqlSubmitOptions(options?: CacheOptions): Promise<{
     groups: SqlWorkflowOption[];
     backupEnabled: boolean;
   }> {
-    const result = await invoke<{
-      groups: SqlWorkflowOption[];
-      backupEnabled: boolean;
-    }>("archery/sqlSubmitOptions", {}, 60_000);
-    return { groups: result.groups ?? [], backupEnabled: Boolean(result.backupEnabled) };
+    return metadataCache.get(
+      cacheKey("sqlSubmitOptions", {}),
+      async () => {
+        const result = await invoke<{
+          groups: SqlWorkflowOption[];
+          backupEnabled: boolean;
+        }>("archery/sqlSubmitOptions", {}, 60_000);
+        return { groups: result.groups ?? [], backupEnabled: Boolean(result.backupEnabled) };
+      },
+      options?.force,
+    );
   },
 
   /** 资源组在 SQL 上线工单下的审批流（提交页蓝色提示条）。 */
-  async sqlWorkflowAuditors(params: { groupName: string }): Promise<{
+  async sqlWorkflowAuditors(
+    params: { groupName: string },
+    options?: CacheOptions,
+  ): Promise<{
     auditors: string;
     auditorsDisplay: string;
   }> {
-    const result = await invoke<{ auditors: string; auditorsDisplay: string }>(
-      "archery/sqlWorkflowAuditors",
-      params,
-      60_000,
+    return metadataCache.get(
+      cacheKey("sqlWorkflowAuditors", params),
+      async () => {
+        const result = await invoke<{ auditors: string; auditorsDisplay: string }>(
+          "archery/sqlWorkflowAuditors",
+          params,
+          60_000,
+        );
+        return {
+          auditors: result.auditors ?? "",
+          auditorsDisplay: result.auditorsDisplay ?? "",
+        };
+      },
+      options?.force,
     );
-    return {
-      auditors: result.auditors ?? "",
-      auditorsDisplay: result.auditorsDisplay ?? "",
-    };
   },
 
   /** 资源组内「支持上线」（can_write）的实例。 */
-  async sqlWorkflowTargets(params: { groupName: string }): Promise<GroupInstance[]> {
-    const result = await invoke<{ instances: GroupInstance[] }>(
-      "archery/sqlWorkflowTargets",
-      params,
-      60_000,
+  async sqlWorkflowTargets(
+    params: { groupName: string },
+    options?: CacheOptions,
+  ): Promise<GroupInstance[]> {
+    return metadataCache.get(
+      cacheKey("sqlWorkflowTargets", params),
+      async () => {
+        const result = await invoke<{ instances: GroupInstance[] }>(
+          "archery/sqlWorkflowTargets",
+          params,
+          60_000,
+        );
+        return result.instances ?? [];
+      },
+      options?.force,
     );
-    return result.instances ?? [];
   },
 
   async loadState(): Promise<UiState | null> {

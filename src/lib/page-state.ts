@@ -1,0 +1,147 @@
+import type { SqlCheckSummary, SqlSubmitPrefill, WorkflowGridRow } from "../types";
+
+/** prefill 路径下，只有缓存的 SQL 与工单 SQL 一致才允许恢复检测结论。 */
+export function canRestoreCheckState(
+  prefillSql: string | undefined | null,
+  checkedSql: string,
+  cachedSessionKey?: string,
+  currentSessionKey?: string,
+): boolean {
+  if (cachedSessionKey !== undefined && cachedSessionKey !== currentSessionKey) return false;
+  if (prefillSql === undefined || prefillSql === null) return true;
+  return checkedSql === prefillSql.trim();
+}
+
+/** 同一工单的「查看提交信息」与「上线其他实例」是不同的检测会话。 */
+export function submitSessionKey(prefill?: SqlSubmitPrefill | null): string {
+  return prefill ? `${prefill.mode}:${prefill.workflowId}` : "draft";
+}
+
+/** 单次会话内的页内交互状态，按连接隔离；切换连接或插件重启后不保留。 */
+export interface DictPageState {
+  instanceName: string;
+  dbName: string;
+  keyword: string;
+  scrollTop: number;
+}
+
+export interface SqlDraftState {
+  title: string;
+  demandUrl: string;
+  groupId: number;
+  instanceId: number;
+  dbName: string;
+  sql: string;
+  backup: boolean;
+  runDateStart: string;
+  runDateEnd: string;
+  fileName: string;
+  importedSql: string;
+  /** 提交会话标识：draft 或 <mode>:<workflowId>，防止不同入口串检测结论。 */
+  sessionKey: string;
+  checkSummary: SqlCheckSummary | null;
+  checkRows: WorkflowGridRow[];
+  checkedSql: string;
+  checkKeyword: string;
+  expandedCheck: number[];
+  checkScrollTop: number;
+  error: string;
+  checkError: string;
+  confirmPending: boolean;
+}
+
+export interface SubmitPageState {
+  submitOpen: boolean;
+  submitPrefill: SqlSubmitPrefill | null;
+}
+
+interface PageState {
+  dict?: DictPageState;
+  sqlDraft?: SqlDraftState;
+  submitPage?: SubmitPageState;
+}
+
+const store = new Map<string, PageState>();
+
+function read(connectionId: string): PageState {
+  return store.get(connectionId) ?? {};
+}
+
+/** 读出副本，调用方修改不会污染缓存。 */
+export function readDictState(connectionId: string): DictPageState | null {
+  const state = read(connectionId).dict;
+  return state ? { ...state } : null;
+}
+
+function copyDraft(state: SqlDraftState): SqlDraftState {
+  return {
+    ...state,
+    checkRows: state.checkRows.map((row) => ({ ...row })),
+    expandedCheck: [...state.expandedCheck],
+    checkSummary: state.checkSummary
+      ? { ...state.checkSummary, rows: [...state.checkSummary.rows] }
+      : null,
+  };
+}
+
+/** 草稿与检测/交互状态作为一个整体读取，检测结果随草稿一直保留。 */
+export function readSqlUiState(connectionId: string): SqlDraftState | null {
+  const state = read(connectionId).sqlDraft;
+  return state ? copyDraft(state) : null;
+}
+
+export function writeDictState(connectionId: string, state: DictPageState): void {
+  const next = { ...read(connectionId), dict: { ...state } };
+  store.set(connectionId, next);
+}
+
+export function writeSqlDraft(connectionId: string, state: SqlDraftState): void {
+  const next = { ...read(connectionId), sqlDraft: copyDraft(state) };
+  store.set(connectionId, next);
+}
+
+/** 提交成功后丢弃草稿；字典页状态保留。 */
+export function clearSqlDraft(connectionId: string): void {
+  const current = read(connectionId);
+  if (!current.sqlDraft) return;
+  const next = { ...current };
+  delete next.sqlDraft;
+  store.set(connectionId, next);
+}
+
+export function readSubmitPageState(connectionId: string): SubmitPageState | null {
+  const state = read(connectionId).submitPage;
+  if (!state) return null;
+  return {
+    submitOpen: state.submitOpen,
+    submitPrefill: state.submitPrefill ? { ...state.submitPrefill } : null,
+  };
+}
+
+export function writeSubmitPageState(connectionId: string, state: SubmitPageState): void {
+  const next = {
+    ...read(connectionId),
+    submitPage: {
+      submitOpen: state.submitOpen,
+      submitPrefill: state.submitPrefill ? { ...state.submitPrefill } : null,
+    },
+  };
+  store.set(connectionId, next);
+}
+
+export function clearSubmitPageState(connectionId: string): void {
+  const current = read(connectionId);
+  if (!current.submitPage) return;
+  const next = { ...current };
+  delete next.submitPage;
+  store.set(connectionId, next);
+}
+
+/** 不传 connectionId 时清空全部连接的状态。 */
+export function clearPageState(connectionId?: string): void {
+  if (connectionId === undefined) {
+    store.clear();
+    return;
+  }
+  store.delete(connectionId);
+}

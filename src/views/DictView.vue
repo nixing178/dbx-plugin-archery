@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { archeryApi } from "../api";
+import { archeryApi, getConnectionId } from "../api";
 import { t } from "../i18n";
 import { describeError } from "../lib/errors";
 import { groupInstances } from "../lib/instance-options";
+import { readDictState, writeDictState } from "../lib/page-state";
 import {
   filterDictTables,
   groupDictTables,
@@ -26,9 +27,11 @@ const emit = defineEmits<{
 /** 实例下拉按数据库类型分组，选中值仍是实例名。 */
 const instanceGroups = computed(() => groupInstances(props.instances));
 
-const instanceName = ref("");
-const dbName = ref("");
-const keyword = ref("");
+const savedState = readDictState(getConnectionId());
+
+const instanceName = ref(savedState?.instanceName ?? "");
+const dbName = ref(savedState?.dbName ?? "");
+const keyword = ref(savedState?.keyword ?? "");
 const activeLetter = ref("");
 const dbs = ref<ResourceItem[]>([]);
 const tables = ref<DictTable[]>([]);
@@ -59,6 +62,7 @@ const currentInstance = computed(() =>
 );
 
 let scrollFrame = 0;
+let restoring = false;
 
 function resetTables(): void {
   tables.value = [];
@@ -67,7 +71,7 @@ function resetTables(): void {
   activeLetter.value = "";
 }
 
-async function loadDbs(): Promise<void> {
+async function loadDbs(force = false): Promise<void> {
   const name = instanceName.value;
   dbLoading.value = true;
   dbError.value = "";
@@ -81,11 +85,14 @@ async function loadDbs(): Promise<void> {
   }
   try {
     const instance = props.instances.find((item) => item.name === name);
-    const list = await archeryApi.resources({
-      instanceName: name,
-      instanceId: instance?.id,
-      resourceType: "database",
-    });
+    const list = await archeryApi.resources(
+      {
+        instanceName: name,
+        instanceId: instance?.id,
+        resourceType: "database",
+      },
+      { force },
+    );
     if (name !== instanceName.value) return;
     // 只填库候选，不预选：用户选库后才请求表清单。
     dbs.value = list;
@@ -96,7 +103,7 @@ async function loadDbs(): Promise<void> {
   }
 }
 
-async function loadTables(): Promise<void> {
+async function loadTables(force = false): Promise<void> {
   const instance = instanceName.value;
   const db = dbName.value;
   resetTables();
@@ -104,12 +111,15 @@ async function loadTables(): Promise<void> {
   tableLoading.value = true;
   try {
     const item = props.instances.find((row) => row.name === instance);
-    const result = await archeryApi.dictTables({
-      instanceName: instance,
-      instanceId: item?.id,
-      dbType: item?.dbType,
-      dbName: db,
-    });
+    const result = await archeryApi.dictTables(
+      {
+        instanceName: instance,
+        instanceId: item?.id,
+        dbType: item?.dbType,
+        dbName: db,
+      },
+      { force },
+    );
     if (instance !== instanceName.value || db !== dbName.value) return;
     tables.value = (result.tables ?? []).map((row) => toDictTable(row, db));
     commentAvailable.value = result.commentAvailable !== false;
@@ -127,10 +137,41 @@ async function loadTables(): Promise<void> {
 function refresh(): void {
   if (!instanceName.value) return;
   if (!dbName.value) {
-    void loadDbs();
+    void loadDbs(true);
     return;
   }
-  void loadTables();
+  void loadTables(true);
+}
+
+function savePageState(): void {
+  if (restoring) return;
+  writeDictState(getConnectionId(), {
+    instanceName: instanceName.value,
+    dbName: dbName.value,
+    keyword: keyword.value,
+    scrollTop: listEl.value?.scrollTop ?? 0,
+  });
+}
+
+/** 重挂载后按缓存的选择项回填下拉与表清单；数据走接口缓存，不会重复打 Archery。 */
+async function restorePageState(): Promise<void> {
+  if (!savedState?.instanceName) return;
+  restoring = true;
+  try {
+    instanceName.value = savedState.instanceName;
+    await loadDbs();
+    if (savedState.dbName) {
+      dbName.value = savedState.dbName;
+      await loadTables();
+    }
+    keyword.value = savedState.keyword;
+    await nextTick();
+    if (listEl.value) listEl.value.scrollTop = savedState.scrollTop;
+    syncActiveLetter();
+  } finally {
+    restoring = false;
+  }
+  savePageState();
 }
 
 function groupNode(letter: string): HTMLElement | null {
@@ -157,6 +198,7 @@ function onScroll(): void {
   scrollFrame = requestAnimationFrame(() => {
     scrollFrame = 0;
     syncActiveLetter();
+    savePageState();
   });
 }
 
@@ -192,8 +234,16 @@ function onSlashKey(event: KeyboardEvent): void {
   searchEl.value?.focus();
 }
 
-onMounted(() => window.addEventListener("keydown", onSlashKey));
-onBeforeUnmount(() => window.removeEventListener("keydown", onSlashKey));
+onMounted(() => {
+  window.addEventListener("keydown", onSlashKey);
+  void restorePageState();
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onSlashKey);
+  savePageState();
+});
+
+watch([instanceName, dbName, keyword], () => savePageState());
 
 /** 骨架屏行数：够铺满常见高度的首屏即可，不做真实分页估算。 */
 const skeletonRows = [0, 1, 2, 3, 4, 5, 6, 7];
@@ -215,7 +265,7 @@ watch(groups, (list) => {
           <select
             v-model="instanceName"
             class="form-control form-control-sm dict-select"
-            @change="loadDbs"
+            @change="loadDbs()"
           >
             <option value="">{{ t("dict.selectInstance") }}</option>
             <optgroup v-for="group in instanceGroups" :key="group.label" :label="group.label">
@@ -232,7 +282,7 @@ watch(groups, (list) => {
             v-model="dbName"
             class="form-control form-control-sm dict-select"
             :disabled="!instanceName || dbLoading || dbs.length === 0"
-            @change="loadTables"
+            @change="loadTables()"
           >
             <option value="">{{ t("dict.selectDatabase") }}</option>
             <option v-for="db in dbs" :key="db.name" :value="db.name">{{ db.name }}</option>

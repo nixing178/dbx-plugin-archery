@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { archeryApi } from "../api";
+import { archeryApi, getConnectionId } from "../api";
 import { t } from "../i18n";
 import { describeError } from "../lib/errors";
 import { presetRange } from "../lib/date-range";
 import { groupByDbType } from "../lib/instance-options";
+import {
+  clearSubmitPageState,
+  readSubmitPageState,
+  writeSubmitPageState,
+} from "../lib/page-state";
 import { writeClipboard } from "../lib/clipboard";
 import { buildShareTooltip, buildWorkflowShareUrl } from "../lib/share";
 import {
@@ -76,9 +81,10 @@ const instanceGroups = computed(() =>
   groupByDbType(instances.value, (item) => instanceTypeByName.value.get(item.name) ?? ""),
 );
 const groups = ref<SqlWorkflowOption[]>([]);
-const submitOpen = ref(false);
+const savedSubmit = readSubmitPageState(getConnectionId());
+const submitOpen = ref(savedSubmit?.submitOpen ?? false);
 /** 详情页「查看提交信息 / 上线其他实例」带入提交页的初始值；为空表示空白新建。 */
-const submitPrefill = ref<SqlSubmitPrefill | null>(null);
+const submitPrefill = ref<SqlSubmitPrefill | null>(savedSubmit?.submitPrefill ?? null);
 const logRow = ref<SqlWorkflowRow | null>(null);
 const detailRow = ref<SqlWorkflowRow | null>(null);
 let debounce: ReturnType<typeof setTimeout> | undefined;
@@ -228,27 +234,38 @@ function go(delta: number): void {
   void load();
 }
 
-/** 列表页的「提交SQL」：空白新建，不带任何工单信息。 */
+function saveSubmitState(): void {
+  writeSubmitPageState(getConnectionId(), {
+    submitOpen: submitOpen.value,
+    submitPrefill: submitPrefill.value,
+  });
+}
+
+/** 列表页的「提交SQL」：不带工单预填；表单字段由提交页草稿恢复。 */
 function openSubmit(): void {
   submitPrefill.value = null;
   submitOpen.value = true;
+  saveSubmitState();
 }
 
 /** 详情页的「查看提交信息 / 上线其他实例」：整页切到提交表单并预填原工单内容。 */
 function onCommit(prefill: SqlSubmitPrefill): void {
   submitPrefill.value = prefill;
   submitOpen.value = true;
+  saveSubmitState();
 }
 
 /** 提交页返回：有来源工单时回到详情，否则回列表。 */
 function closeSubmit(): void {
   submitOpen.value = false;
   submitPrefill.value = null;
+  clearSubmitPageState(getConnectionId());
 }
 
 function onSubmitted(): void {
   submitOpen.value = false;
   submitPrefill.value = null;
+  clearSubmitPageState(getConnectionId());
   detailRow.value = null;
   scope.value = "all";
   page.value = 1;

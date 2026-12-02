@@ -1134,14 +1134,18 @@ await page.waitForTimeout(400);
 await page.locator(".dict-select").nth(1).selectOption("demo_shop");
 await page.waitForTimeout(700);
 checks.dictSwitchDb = (await page.locator(".dict-row", { hasText: "orders" }).count()) === 1;
+await page.locator(".dict-search").fill("order");
+await page.waitForTimeout(300);
 await page.screenshot({ path: "preview/smoke-dict-db.png", fullPage: true });
 
-// 重复点击「数据字典」：重新进入回到未预选实例与库的状态
+// 重复点击「数据字典」：实例 / 库 / 搜索词保留，表清单按接口缓存回填
 await page.locator(".side-nav .nav-child", { hasText: "数据字典" }).click();
-await page.waitForTimeout(700);
-checks.dictReenterEmpty =
-  (await page.locator(".dict-row").count()) === 0 &&
-  (await page.locator(".dict-list .empty").innerText()).includes("请选择实例与数据库");
+await page.waitForTimeout(900);
+checks.dictReenterState =
+  (await page.locator(".dict-select").nth(0).inputValue()) === "demo-mysql" &&
+  (await page.locator(".dict-select").nth(1).inputValue()) === "demo_shop" &&
+  (await page.locator(".dict-search").inputValue()) === "order" &&
+  (await page.locator(".dict-row").count()) > 0;
 await page.screenshot({ path: "preview/smoke-dict-reenter.png", fullPage: true });
 
 // 宿主面板拖窄到 1000px：工具条换行而不是把右侧按钮裁掉
@@ -1507,10 +1511,27 @@ checks.workflowCommitBackup =
 checks.workflowCommitNeedCheck = await page
   .locator(".workflow-submit-actions .btn-success")
   .isDisabled();
+// 工单详情带入的提交页：检测结果同样要随切页保留
+await page.locator(".workflow-submit-actions .btn-danger").click();
+await page.waitForTimeout(600);
+checks.workflowCommitCheckBeforeLeave =
+  (await page.locator(".workflow-check-summary").count()) === 1;
+await page.locator(".side-nav .nav-child", { hasText: "在线查询" }).click();
+await page.waitForTimeout(300);
+await page.locator(".side-nav .nav-child", { hasText: "SQL上线" }).click();
+await page.waitForTimeout(900);
+checks.workflowCommitCheckRetained =
+  (await page.locator(".workflow-check-summary").count()) === 1 &&
+  (await page.locator(".workflow-check-table tbody tr").count()) === 2;
 await page.screenshot({ path: "preview/smoke-workflow-commit.png", fullPage: true });
 
-// 返回：回到来源工单详情，继续原有详情断言
+// 切页往返后 submitPrefill 保留但 detailRow 会重建；返回先回列表，再重新打开来源工单详情
 await page.locator(".workflow-back-btn").click();
+await page.waitForSelector(".workflow-table", { timeout: 8000 });
+await page.locator(".date-range-trigger").click();
+await page.locator(".date-range-item", { hasText: "全部" }).click();
+await page.waitForTimeout(500);
+await page.locator(".workflow-table .privilege-title-link").first().click();
 await page.waitForSelector(".workflow-grid", { timeout: 8000 });
 await page.waitForTimeout(400);
 checks.workflowCommitBack = (await page.locator(".workflow-title").innerText()).includes(
@@ -1881,6 +1902,60 @@ await page.waitForTimeout(900);
 checks.workflowSubmitted = (await page.locator(".workflow-table").innerText()).includes(
   "提交SQL测试",
 );
+
+// 提交成功后草稿清空；再次填写并检测后切页返回，表单与检测/确认态均保留
+await page.locator(".workflow-toolbar .btn-success").click();
+await page.waitForSelector(".workflow-submit-page", { timeout: 6000 });
+checks.workflowDraftClearedAfterSubmit =
+  (await page.locator(".workflow-submit-side input[type='text']").nth(0).inputValue()) === "";
+await page.locator(".workflow-submit-side input[type='text']").nth(0).fill("草稿保留测试");
+await page.locator(".workflow-submit-side select").nth(0).selectOption("3");
+await page.waitForTimeout(400);
+await page.locator(".workflow-submit-side select").nth(1).selectOption("12");
+await page.locator(".workflow-submit-side select").nth(2).selectOption("demo_schedule");
+await page.locator(".workflow-submit-editor .cm-content").click();
+await page.keyboard.type("alter table vehicles add column axle_number int;");
+await page.locator(".workflow-submit-actions .btn-danger").click();
+await page.waitForTimeout(600);
+checks.workflowCheckBeforeLeave = (await page.locator(".workflow-check-summary").count()) === 1;
+await page.locator(".workflow-sql-search").fill("vehicles");
+await page.locator(".workflow-caret-btn").first().click();
+await page.locator(".workflow-submit-actions .btn-success").click();
+checks.workflowConfirmBeforeLeave = (await page.locator(".workflow-confirm").count()) === 1;
+await page.locator(".side-nav .nav-child", { hasText: "在线查询" }).click();
+await page.waitForTimeout(400);
+await page.locator(".side-nav .nav-child", { hasText: "SQL上线" }).click();
+await page.waitForTimeout(900);
+checks.workflowSubmitStaysOpen = (await page.locator(".workflow-submit-page").count()) === 1;
+checks.workflowDraftRestored =
+  (await page.locator(".workflow-submit-side input[type='text']").nth(0).inputValue()) ===
+    "草稿保留测试" &&
+  (await page.locator(".workflow-submit-editor .cm-content").innerText()).includes(
+    "alter table vehicles add column axle_number int;",
+  ) &&
+  (await page.locator(".workflow-submit-side select").nth(0).inputValue()) === "3";
+checks.workflowCheckRestored =
+  (await page.locator(".workflow-check-summary").count()) === 1 &&
+  (await page.locator(".workflow-sql-search").inputValue()) === "vehicles" &&
+  (await page.locator(".workflow-grid-expanded").count()) > 0;
+checks.workflowConfirmRestored = (await page.locator(".workflow-confirm").count()) === 1;
+// 检测结果随草稿长期保留，但 SQL 一改必须立刻作废
+await page.locator(".workflow-submit-editor .cm-content").click();
+await page.keyboard.press("Control+End");
+await page.keyboard.type(" -- edited");
+await page.waitForTimeout(300);
+checks.workflowSqlChangeInvalidatesCheck =
+  (await page.locator(".workflow-check-summary").count()) === 0 &&
+  (await page.locator(".workflow-confirm").count()) === 0;
+await page.locator(".workflow-submit-actions .btn-danger").click();
+await page.waitForTimeout(500);
+await page.locator(".workflow-submit-actions .btn-success").click();
+await page.waitForTimeout(200);
+await page.locator(".workflow-confirm .btn-warning").click();
+await page.waitForTimeout(900);
+checks.workflowDraftSubmittedAfterRestore =
+  (await page.locator(".workflow-submit-page").count()) === 0 &&
+  (await page.locator(".workflow-table").count()) === 1;
 
 await page.locator(".side-nav .nav-child", { hasText: "在线查询" }).click();
 await page.waitForTimeout(400);

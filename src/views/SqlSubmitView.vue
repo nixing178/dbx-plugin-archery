@@ -1,9 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
-import { archeryApi } from "../api";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { archeryApi, getConnectionId } from "../api";
 import { t } from "../i18n";
 import { describeError } from "../lib/errors";
 import { groupInstances } from "../lib/instance-options";
+import {
+  canRestoreCheckState,
+  clearSqlDraft,
+  readSqlUiState,
+  submitSessionKey,
+  writeSqlDraft,
+  type SqlDraftState,
+} from "../lib/page-state";
 import { formatSql } from "../lib/sql";
 import {
   normalizeCheckResult,
@@ -41,39 +49,55 @@ const emit = defineEmits<{
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
+const savedDraft = readSqlUiState(getConnectionId());
+/** 表单字段：有工单 prefill 时以工单为准；检测状态要求 SQL 与提交会话都一致。 */
+const formDraft = props.prefill ? null : savedDraft;
+const currentSessionKey = submitSessionKey(props.prefill);
+const restoredCheck = canRestoreCheckState(
+  props.prefill?.sql,
+  savedDraft?.checkedSql ?? "",
+  savedDraft?.sessionKey ?? "draft",
+  currentSessionKey,
+)
+  ? savedDraft
+  : null;
+
 const groups = ref<SqlWorkflowOption[]>([]);
 const instances = ref<GroupInstance[]>([]);
 const databases = ref<string[]>([]);
 const backupEnabled = ref(false);
 
-const title = ref(props.prefill?.title ?? "");
-const demandUrl = ref("");
-const groupId = ref(0);
-const instanceId = ref(0);
-const dbName = ref("");
-const sql = ref(props.prefill?.sql ?? "");
+const title = ref(props.prefill?.title ?? formDraft?.title ?? "");
+const demandUrl = ref(formDraft?.demandUrl ?? "");
+const groupId = ref(formDraft?.groupId ?? 0);
+const instanceId = ref(formDraft?.instanceId ?? 0);
+const dbName = ref(formDraft?.dbName ?? "");
+const sql = ref(props.prefill?.sql ?? formDraft?.sql ?? "");
 /** 已导入的 SQL 文件名，空串表示还没选过文件。 */
-const fileName = ref("");
+const fileName = ref(formDraft?.fileName ?? "");
 /** 文件导入时追加进编辑器的原始片段，移除文件时按它回退。 */
-const importedSql = ref("");
-const backup = ref(props.prefill?.backup ?? true);
-const runDateStart = ref(props.prefill?.runDateStart ?? "");
-const runDateEnd = ref(props.prefill?.runDateEnd ?? "");
+const importedSql = ref(formDraft?.importedSql ?? "");
+const backup = ref(props.prefill?.backup ?? formDraft?.backup ?? true);
+const runDateStart = ref(props.prefill?.runDateStart ?? formDraft?.runDateStart ?? "");
+const runDateEnd = ref(props.prefill?.runDateEnd ?? formDraft?.runDateEnd ?? "");
 
 const loadingGroups = ref(true);
 const loadingInstances = ref(false);
 const loadingDatabases = ref(false);
 const checking = ref(false);
 const submitting = ref(false);
-const error = ref("");
-const checkError = ref("");
-const checkedSql = ref("");
-const checkSummary = ref<SqlCheckSummary | null>(null);
-const checkRows = ref<WorkflowGridRow[]>([]);
-const checkKeyword = ref("");
-const expandedCheck = ref<number[]>([]);
+const error = ref(restoredCheck?.error ?? "");
+const checkError = ref(restoredCheck?.checkError ?? "");
+const checkedSql = ref(restoredCheck?.checkedSql ?? "");
+const checkSummary = ref<SqlCheckSummary | null>(restoredCheck?.checkSummary ?? null);
+const checkRows = ref<WorkflowGridRow[]>(restoredCheck?.checkRows ?? []);
+const checkKeyword = ref(restoredCheck?.checkKeyword ?? "");
+const expandedCheck = ref<number[]>(restoredCheck?.expandedCheck ?? []);
 const auditorsDisplay = ref("");
-const confirmPending = ref(false);
+const confirmPending = ref(restoredCheck?.confirmPending ?? false);
+const checkGridEl = ref<HTMLElement | null>(null);
+let checkScrollFrame = 0;
+let restoringUi = false;
 
 /** 实例下拉按数据库类型分组，原生 select 用 optgroup 表达；提交值仍是实例 id。 */
 const instanceGroups = computed(() => groupInstances(instances.value));
@@ -342,6 +366,7 @@ async function submit(force = false): Promise<void> {
       sql: sql.value.trim(),
       demandUrl: demandUrl.value.trim(),
     });
+    clearSqlDraft(getConnectionId());
     emit("toast", t("workflow.submitted", { id: workflowId }));
     emit("submitted", workflowId);
   } catch (issue) {
@@ -366,10 +391,93 @@ async function applyPrefill(): Promise<void> {
   dbName.value = source.dbName.trim();
 }
 
+function draftSnapshot(): SqlDraftState {
+  return {
+    title: title.value,
+    demandUrl: demandUrl.value,
+    groupId: groupId.value,
+    instanceId: instanceId.value,
+    dbName: dbName.value,
+    sql: sql.value,
+    backup: backup.value,
+    runDateStart: runDateStart.value,
+    runDateEnd: runDateEnd.value,
+    fileName: fileName.value,
+    importedSql: importedSql.value,
+    sessionKey: currentSessionKey,
+    checkSummary: checkSummary.value,
+    checkRows: checkRows.value,
+    checkedSql: checkedSql.value,
+    checkKeyword: checkKeyword.value,
+    expandedCheck: expandedCheck.value,
+    checkScrollTop: checkGridEl.value?.scrollTop ?? 0,
+    error: error.value,
+    checkError: checkError.value,
+    confirmPending: confirmPending.value,
+  };
+}
+
+/** 草稿、检测结果、筛选与提示状态作为一个整体保存，随草稿一直保留。 */
+function saveDraft(): void {
+  writeSqlDraft(getConnectionId(), draftSnapshot());
+}
+
+function onCheckScroll(): void {
+  if (restoringUi || checkScrollFrame) return;
+  checkScrollFrame = requestAnimationFrame(() => {
+    checkScrollFrame = 0;
+    saveDraft();
+  });
+}
+
+/** 重挂载后先恢复组，再按 id 恢复实例与库；检测结果随草稿恢复。 */
+async function restoreDraft(): Promise<void> {
+  if (!savedDraft?.groupId) return;
+  if (!groups.value.some((item) => item.id === savedDraft.groupId)) return;
+  groupId.value = savedDraft.groupId;
+  await loadInstances();
+  if (!instances.value.some((item) => item.id === savedDraft.instanceId)) return;
+  instanceId.value = savedDraft.instanceId;
+  await loadDatabases();
+  dbName.value = savedDraft.dbName;
+  restoringUi = true;
+  await nextTick();
+  if (checkGridEl.value) checkGridEl.value.scrollTop = savedDraft.checkScrollTop;
+  requestAnimationFrame(() => {
+    restoringUi = false;
+  });
+}
+
+/** prefill 路径下恢复检测结果区滚动位置，不触碰工单带入的表单字段。 */
+async function restoreCheckPosition(): Promise<void> {
+  if (!restoredCheck) return;
+  restoringUi = true;
+  await nextTick();
+  if (checkGridEl.value) checkGridEl.value.scrollTop = restoredCheck.checkScrollTop;
+  requestAnimationFrame(() => {
+    restoringUi = false;
+  });
+}
+
 onMounted(async () => {
   await loadGroups();
-  await applyPrefill();
+  if (props.prefill) {
+    await applyPrefill();
+    await restoreCheckPosition();
+  } else {
+    await restoreDraft();
+  }
+  saveDraft();
 });
+
+watch(
+  [title, demandUrl, groupId, instanceId, dbName, sql, backup, runDateStart, runDateEnd, fileName, importedSql],
+  saveDraft,
+);
+watch(
+  [checkSummary, checkRows, checkedSql, checkKeyword, expandedCheck, error, checkError, confirmPending],
+  saveDraft,
+);
 </script>
 
 <template>
@@ -623,7 +731,7 @@ onMounted(async () => {
                 </label>
                 <span class="spacer"></span>
               </div>
-              <div class="grid-wrap">
+              <div ref="checkGridEl" class="grid-wrap" @scroll="onCheckScroll">
                 <table class="data-table compact workflow-check-table">
                   <thead>
                     <tr>
