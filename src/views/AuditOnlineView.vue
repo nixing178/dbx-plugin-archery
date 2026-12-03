@@ -1,13 +1,19 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { archeryApi, getConnectionId } from "../api";
 import { t } from "../i18n";
 import { describeError } from "../lib/errors";
 import { presetRange } from "../lib/date-range";
 import { groupByDbType } from "../lib/instance-options";
 import {
+  clearAuditDetailState,
+  clearOpenState,
   clearSubmitPageState,
+  readAuditDetailState,
+  readOpenState,
   readSubmitPageState,
+  writeAuditDetailState,
+  writeOpenState,
   writeSubmitPageState,
 } from "../lib/page-state";
 import { writeClipboard } from "../lib/clipboard";
@@ -85,8 +91,10 @@ const savedSubmit = readSubmitPageState(getConnectionId());
 const submitOpen = ref(savedSubmit?.submitOpen ?? false);
 /** 详情页「查看提交信息 / 上线其他实例」带入提交页的初始值；为空表示空白新建。 */
 const submitPrefill = ref<SqlSubmitPrefill | null>(savedSubmit?.submitPrefill ?? null);
-const logRow = ref<SqlWorkflowRow | null>(null);
-const detailRow = ref<SqlWorkflowRow | null>(null);
+const savedLog = readOpenState(getConnectionId(), "auditLog");
+const logRow = ref<SqlWorkflowRow | null>(savedLog?.row ?? null);
+const savedDetail = readAuditDetailState(getConnectionId());
+const detailRow = ref<SqlWorkflowRow | null>(savedDetail?.row ?? null);
 let debounce: ReturnType<typeof setTimeout> | undefined;
 
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)));
@@ -186,6 +194,13 @@ function applyPage(result: SqlWorkflowPage): void {
     normalizeSqlWorkflow(row as unknown as Record<string, unknown>),
   );
   total.value = result.total ?? 0;
+  // 切页重挂载后列表重新加载：用最新行刷新恢复的详情页，避免状态陈旧。
+  const saved = readAuditDetailState(getConnectionId());
+  if (!saved) return;
+  const fresh = rows.value.find((row) => row.id === saved.workflowId);
+  if (!fresh) return;
+  detailRow.value = fresh;
+  writeAuditDetailState(getConnectionId(), { workflowId: fresh.id, row: fresh });
 }
 
 function showFailure(issue: unknown): void {
@@ -234,6 +249,24 @@ function go(delta: number): void {
   void load();
 }
 
+function openDetail(row: SqlWorkflowRow): void {
+  detailRow.value = row;
+  writeAuditDetailState(getConnectionId(), { workflowId: row.id, row });
+}
+
+function closeDetail(): void {
+  detailRow.value = null;
+  clearAuditDetailState(getConnectionId());
+}
+
+watch(logRow, (row) => {
+  if (!row) {
+    clearOpenState(getConnectionId(), "auditLog");
+    return;
+  }
+  writeOpenState(getConnectionId(), "auditLog", { workflowId: row.id, row });
+});
+
 function saveSubmitState(): void {
   writeSubmitPageState(getConnectionId(), {
     submitOpen: submitOpen.value,
@@ -266,7 +299,7 @@ function onSubmitted(): void {
   submitOpen.value = false;
   submitPrefill.value = null;
   clearSubmitPageState(getConnectionId());
-  detailRow.value = null;
+  closeDetail();
   scope.value = "all";
   page.value = 1;
   void load();
@@ -274,7 +307,7 @@ function onSubmitted(): void {
 
 /** 详情页的动作改变了工单状态，回列表后重新拉一次。 */
 function onDetailUpdated(): void {
-  detailRow.value = null;
+  closeDetail();
   void load();
 }
 
@@ -297,7 +330,7 @@ onMounted(() => {
     v-else-if="detailRow"
     :row="detailRow"
     :base-url="baseUrl"
-    @back="detailRow = null"
+    @back="closeDetail"
     @commit="onCommit"
     @updated="onDetailUpdated"
     @toast="(text) => emit('toast', text)"
@@ -455,7 +488,7 @@ onMounted(() => {
                     <button
                       class="privilege-title-link"
                       :title="titleTooltip(item.row.workflowName, item.row.id)"
-                      @click="detailRow = item.row"
+                      @click="openDetail(item.row)"
                     >
                       {{ item.row.workflowName }}
                     </button>

@@ -4,7 +4,13 @@ import { archeryApi, getConnectionId } from "../api";
 import { t } from "../i18n";
 import { describeError } from "../lib/errors";
 import { groupInstances } from "../lib/instance-options";
-import { readDictState, writeDictState } from "../lib/page-state";
+import {
+  clearOpenState,
+  readDictState,
+  readOpenState,
+  writeDictState,
+  writeOpenState,
+} from "../lib/page-state";
 import {
   filterDictTables,
   groupDictTables,
@@ -43,7 +49,8 @@ const commentAvailable = ref(true);
 const listEl = ref<HTMLElement | null>(null);
 const searchEl = ref<HTMLInputElement | null>(null);
 /** 非空时打开表元数据弹窗。 */
-const metaTable = ref<DictTable | null>(null);
+const savedMeta = readOpenState(getConnectionId(), "dictMeta");
+const metaTable = ref<DictTable | null>(savedMeta?.row ?? null);
 
 const needle = computed(() => keyword.value.trim());
 const groups = computed(() => groupDictTables(filterDictTables(tables.value, keyword.value)));
@@ -244,6 +251,13 @@ onBeforeUnmount(() => {
 });
 
 watch([instanceName, dbName, keyword], () => savePageState());
+watch(metaTable, (table) => {
+  if (!table) {
+    clearOpenState(getConnectionId(), "dictMeta");
+    return;
+  }
+  writeOpenState(getConnectionId(), "dictMeta", { tableName: table.name, row: table });
+});
 
 /** 骨架屏行数：够铺满常见高度的首屏即可，不做真实分页估算。 */
 const skeletonRows = [0, 1, 2, 3, 4, 5, 6, 7];

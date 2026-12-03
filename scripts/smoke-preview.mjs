@@ -230,6 +230,14 @@ await page.waitForSelector(".workflow-grid", { timeout: 8000 });
 checks.todoAuditDetail =
   (await page.locator(".workflow-detail-panel").innerText()).includes("DDL - 车辆表结构修改") &&
   (await page.locator(".workflow-actions .btn-success").count()) === 1;
+// 切页往返后待办详情仍打开
+await page.locator(".side-nav .nav-child", { hasText: "在线查询" }).click();
+await page.waitForTimeout(300);
+await page.locator(".app-header-right .header-icon").first().click();
+await page.waitForSelector(".workflow-grid", { timeout: 8000 });
+checks.todoDetailStaysOpen = (await page.locator(".workflow-detail-panel").innerText()).includes(
+  "DDL - 车辆表结构修改",
+);
 await page.locator(".privilege-back").click();
 await page.waitForSelector(".todo-table", { timeout: 8000 });
 checks.todoBack = (await page.locator(".todo-table thead th").count()) === 8;
@@ -258,18 +266,14 @@ checks.todoBellReenter =
   (await page.locator(".todo-table tbody tr").count()) === 2 &&
   (await page.locator(".todo-table tbody").innerText()).includes("查询权限申请");
 
-// 停在详情页时点铃铛：同样回到待办列表而不是留在工单详情
+// 停在详情页时点铃铛：打开状态保留，仍停在工单详情
 await page.locator(".todo-table tbody tr").first().locator(".btn-quiet:not(.todo-share)").click();
 await page.waitForSelector(".workflow-grid", { timeout: 8000 });
 await page.locator(".app-header-right .header-icon").first().click();
-await page.waitForSelector(".todo-table", { timeout: 3000 }).catch(() => null);
 await page.waitForTimeout(400);
-checks.todoBellFromDetail = (await page.locator(".workflow-grid").count()) === 0;
-// 兜底回到列表，避免后续步骤依赖失败现场
-if ((await page.locator(".todo-table").count()) === 0) {
-  await page.locator(".privilege-back").click();
-  await page.waitForSelector(".todo-table", { timeout: 8000 });
-}
+checks.todoBellFromDetail = (await page.locator(".workflow-grid").count()) === 1;
+await page.locator(".privilege-back").click();
+await page.waitForSelector(".todo-table", { timeout: 8000 });
 
 // 切到 SQL 查询工作台：父项只展开，二级菜单才导航
 // 侧栏所有分组的二级项都渲染在 DOM 里，按「SQL查询」分组取数，别数全部
@@ -1237,13 +1241,15 @@ if ((await page.locator(".privilege-filters select").count()) === 3) {
 
 await page.screenshot({ path: "preview/smoke-privileges.png", fullPage: true });
 
-// 再次点击左侧菜单：重新进入后页签回到申请工单，继续验证工单详情与日志
+// 再次点击左侧菜单：页签打开状态保留在「我的权限」
 await page.locator(".side-nav .nav-child", { hasText: "权限管理" }).click();
 await page.waitForTimeout(700);
-checks.privilegeMenuResetTab = (
+checks.privilegeMenuKeepsTab = (
   await page.locator(".privilege-toolbar .btn-default.is-on").innerText()
-).includes("申请工单");
+).includes("我的权限");
 await page.screenshot({ path: "preview/smoke-privilege-reset.png", fullPage: true });
+await page.locator(".privilege-toolbar .btn-default", { hasText: "申请工单" }).click();
+await page.waitForTimeout(500);
 
 // 工单详情：点工单名称进入，展示审批流、其他信息 9 列与数据库清单
 await page.locator(".privilege-title-link").first().click();
@@ -1258,6 +1264,14 @@ checks.privilegeDetailItems =
   detailText.includes("demo_materials") &&
   detailText.includes("demo_config") &&
   detailText.includes("审核通过");
+// 切页往返后权限工单详情仍打开
+await page.locator(".side-nav .nav-child", { hasText: "在线查询" }).click();
+await page.waitForTimeout(300);
+await page.locator(".side-nav .nav-child", { hasText: "权限管理" }).click();
+await page.waitForSelector(".privilege-detail-body", { timeout: 6000 });
+checks.privilegeDetailStaysOpen = (await page.locator(".privilege-detail-body").innerText()).includes(
+  "工单名称：查询数据",
+);
 await page.screenshot({ path: "preview/smoke-privilege-detail.png", fullPage: true });
 await page.locator(".privilege-back").click();
 await page.waitForSelector(".privilege-table", { timeout: 6000 });
@@ -1423,6 +1437,15 @@ await page.waitForTimeout(400);
 checks.workflowDetailTitle = (await page.locator(".workflow-title").innerText()).includes(
   "DDL - 车辆表结构修改",
 );
+// 切页往返后详情页仍打开
+await page.locator(".side-nav .nav-child", { hasText: "在线查询" }).click();
+await page.waitForTimeout(300);
+await page.locator(".side-nav .nav-child", { hasText: "SQL上线" }).click();
+await page.waitForSelector(".workflow-grid", { timeout: 8000 });
+await page.waitForTimeout(400);
+checks.workflowDetailStaysOpen = (await page.locator(".workflow-title").innerText()).includes(
+  "DDL - 车辆表结构修改",
+);
 // 头部：状态胶囊与列表页同一套语义色，紧贴标题右侧
 checks.workflowDetailStatusPill =
   (await page.locator(".workflow-title-row .privilege-status").count()) === 1 &&
@@ -1525,13 +1548,8 @@ checks.workflowCommitCheckRetained =
   (await page.locator(".workflow-check-table tbody tr").count()) === 2;
 await page.screenshot({ path: "preview/smoke-workflow-commit.png", fullPage: true });
 
-// 切页往返后 submitPrefill 保留但 detailRow 会重建；返回先回列表，再重新打开来源工单详情
+// 详情页打开状态已保留：提交页返回直接进入原工单详情，不再退回列表
 await page.locator(".workflow-back-btn").click();
-await page.waitForSelector(".workflow-table", { timeout: 8000 });
-await page.locator(".date-range-trigger").click();
-await page.locator(".date-range-item", { hasText: "全部" }).click();
-await page.waitForTimeout(500);
-await page.locator(".workflow-table .privilege-title-link").first().click();
 await page.waitForSelector(".workflow-grid", { timeout: 8000 });
 await page.waitForTimeout(400);
 checks.workflowCommitBack = (await page.locator(".workflow-title").innerText()).includes(
@@ -1698,7 +1716,9 @@ checks.workflowRollbackSubmit = (
 // 提交成功后已回到工单详情，返回列表
 await page.locator(".privilege-back").click();
 await page.waitForSelector(".workflow-table", { timeout: 6000 });
-await page.waitForTimeout(300);
+await page.locator(".date-range-trigger").click();
+await page.locator(".date-range-item", { hasText: "全部" }).click();
+await page.waitForTimeout(500);
 
 // 40 条 SQL 的工单：详情区随内容撑开（不设上限、不内层滚动），整页滚动承载
 await page

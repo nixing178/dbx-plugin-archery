@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
-import { archeryApi } from "../api";
+import { computed, onMounted, ref, watch } from "vue";
+import { archeryApi, getConnectionId } from "../api";
 import { t } from "../i18n";
 import { writeClipboard } from "../lib/clipboard";
 import { buildPrivilegeShareUrl, buildShareTooltip } from "../lib/share";
@@ -8,6 +8,7 @@ import { toISODate } from "../lib/date-range";
 import { saveTextFile } from "../lib/download";
 import { describeError } from "../lib/errors";
 import { groupNamesByDbType } from "../lib/instance-options";
+import { readOpenState, writeOpenState } from "../lib/page-state";
 import {
   canAuditPrivilege,
   filterUserPrivileges,
@@ -44,7 +45,8 @@ const PAGE_SIZE = 20;
 
 /** 页签：我的权限（当前账号的有效权限）与申请工单（工单列表）。进入页面默认选中申请工单。 */
 type PrivilegeTab = "mine" | "applies";
-const tab = ref<PrivilegeTab>("applies");
+const savedOpen = readOpenState(getConnectionId(), "privileges");
+const tab = ref<PrivilegeTab>(savedOpen?.tab ?? "applies");
 
 // ---- 我的权限 ----
 /** 服务端上限 200 条；在该范围内做客户端筛选、排序、汇总与分页。 */
@@ -72,13 +74,23 @@ const dense = ref(false);
 const loading = ref(false);
 const error = ref("");
 const expandedId = ref(0);
-const applyOpen = ref(false);
-const auditRow = ref<PrivilegeApplyRow | null>(null);
-const logRow = ref<PrivilegeApplyRow | null>(null);
+const applyOpen = ref(savedOpen?.applyOpen ?? false);
+const auditRow = ref<PrivilegeApplyRow | null>(savedOpen?.auditRow ?? null);
+const logRow = ref<PrivilegeApplyRow | null>(savedOpen?.logRow ?? null);
 /** 非空时进入工单详情页，返回后重新拉列表。 */
-const detailRow = ref<PrivilegeApplyRow | null>(null);
+const detailRow = ref<PrivilegeApplyRow | null>(savedOpen?.detailRow ?? null);
 let mineDebounce: ReturnType<typeof setTimeout> | undefined;
 let debounce: ReturnType<typeof setTimeout> | undefined;
+
+watch([tab, detailRow, applyOpen, auditRow, logRow], () => {
+  writeOpenState(getConnectionId(), "privileges", {
+    tab: tab.value,
+    detailRow: detailRow.value,
+    applyOpen: applyOpen.value,
+    auditRow: auditRow.value,
+    logRow: logRow.value,
+  });
+});
 
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)));
 

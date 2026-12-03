@@ -1,4 +1,11 @@
-import type { SqlCheckSummary, SqlSubmitPrefill, WorkflowGridRow } from "../types";
+import type { DictTable } from "./dict";
+import type {
+  PrivilegeApplyRow,
+  SqlCheckSummary,
+  SqlSubmitPrefill,
+  SqlWorkflowRow,
+  WorkflowGridRow,
+} from "../types";
 
 /** prefill 路径下，只有缓存的 SQL 与工单 SQL 一致才允许恢复检测结论。 */
 export function canRestoreCheckState(
@@ -55,10 +62,44 @@ export interface SubmitPageState {
   submitPrefill: SqlSubmitPrefill | null;
 }
 
+/** SQL上线详情页打开状态；row 只用于在列表尚未加载时渲染页头，详情数据按 id 重新拉取。 */
+export interface AuditDetailState {
+  workflowId: number;
+  row: SqlWorkflowRow;
+}
+
+/** 各页面/子组件的“当前打开的是哪个”状态；筛选、搜索、滚动不在其中。 */
+export interface OpenState {
+  auditLog: { workflowId: number; row: SqlWorkflowRow };
+  dictMeta: { tableName: string; row: DictTable };
+  todoDetail: {
+    kind: "sql" | "privilege";
+    row: SqlWorkflowRow | PrivilegeApplyRow;
+  };
+  privileges: {
+    tab: "mine" | "applies";
+    detailRow: PrivilegeApplyRow | null;
+    applyOpen: boolean;
+    auditRow: PrivilegeApplyRow | null;
+    logRow: PrivilegeApplyRow | null;
+  };
+  privilegeDetail: { rowId: number; auditOpen: boolean; logOpen: boolean };
+  workflowDetail: {
+    workflowId: number;
+    tab: "detail" | "log";
+    auditOpen: boolean;
+    actionKind: "" | "execute" | "schedule" | "cancel" | "alterRunDate";
+    rollbackOpen: boolean;
+  };
+  rollback: { workflowId: number; submitOpen: boolean };
+}
+
 interface PageState {
   dict?: DictPageState;
   sqlDraft?: SqlDraftState;
   submitPage?: SubmitPageState;
+  auditDetail?: AuditDetailState;
+  open?: Partial<OpenState>;
 }
 
 const store = new Map<string, PageState>();
@@ -135,6 +176,60 @@ export function clearSubmitPageState(connectionId: string): void {
   const next = { ...current };
   delete next.submitPage;
   store.set(connectionId, next);
+}
+
+export function readAuditDetailState(connectionId: string): AuditDetailState | null {
+  const state = read(connectionId).auditDetail;
+  return state ? { workflowId: state.workflowId, row: { ...state.row } } : null;
+}
+
+export function writeAuditDetailState(connectionId: string, state: AuditDetailState): void {
+  const next = {
+    ...read(connectionId),
+    auditDetail: { workflowId: state.row.id, row: { ...state.row } },
+  };
+  store.set(connectionId, next);
+}
+
+export function clearAuditDetailState(connectionId: string): void {
+  const current = read(connectionId);
+  if (!current.auditDetail) return;
+  const next = { ...current };
+  delete next.auditDetail;
+  store.set(connectionId, next);
+}
+
+function cloneOpen<T>(value: T): T {
+  if (!value || typeof value !== "object") return value;
+  return { ...(value as object) } as T;
+}
+
+export function readOpenState<K extends keyof OpenState>(
+  connectionId: string,
+  key: K,
+): OpenState[K] | null {
+  const value = read(connectionId).open?.[key];
+  return value === undefined ? null : cloneOpen(value);
+}
+
+export function writeOpenState<K extends keyof OpenState>(
+  connectionId: string,
+  key: K,
+  value: OpenState[K],
+): void {
+  const current = read(connectionId);
+  store.set(connectionId, {
+    ...current,
+    open: { ...(current.open ?? {}), [key]: cloneOpen(value) },
+  });
+}
+
+export function clearOpenState(connectionId: string, key: keyof OpenState): void {
+  const current = read(connectionId);
+  if (!current.open || current.open[key] === undefined) return;
+  const open = { ...current.open };
+  delete open[key];
+  store.set(connectionId, { ...current, open });
 }
 
 /** 不传 connectionId 时清空全部连接的状态。 */

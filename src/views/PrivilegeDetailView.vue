@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
-import { archeryApi } from "../api";
+import { computed, onMounted, ref, watch } from "vue";
+import { archeryApi, getConnectionId } from "../api";
 import { t } from "../i18n";
 import { describeError } from "../lib/errors";
 import { writeClipboard } from "../lib/clipboard";
 import { buildPrivilegeShareUrl } from "../lib/share";
+import { readOpenState, writeOpenState } from "../lib/page-state";
 import {
   canAuditPrivilege,
   detailItems,
@@ -32,8 +33,18 @@ const emit = defineEmits<{
 const detail = ref(normalizePrivilegeDetail(null));
 const loading = ref(true);
 const detailError = ref("");
-const auditOpen = ref(false);
-const logOpen = ref(false);
+const savedOpen = readOpenState(getConnectionId(), "privilegeDetail");
+const savedForRow = savedOpen?.rowId === props.row.applyId ? savedOpen : null;
+const auditOpen = ref(savedForRow?.auditOpen ?? false);
+const logOpen = ref(savedForRow?.logOpen ?? false);
+
+watch([auditOpen, logOpen], () => {
+  writeOpenState(getConnectionId(), "privilegeDetail", {
+    rowId: props.row.applyId,
+    auditOpen: auditOpen.value,
+    logOpen: logOpen.value,
+  });
+});
 
 /** 详情页面板是权威清单，类型不一致或缺清单时回退列表行。 */
 const items = computed(() => detailItems(detail.value, props.row));

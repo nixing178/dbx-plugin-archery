@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
-import { archeryApi } from "../api";
+import { computed, onMounted, ref, watch } from "vue";
+import { archeryApi, getConnectionId } from "../api";
 import { t } from "../i18n";
 import { describeError } from "../lib/errors";
 import { writeClipboard } from "../lib/clipboard";
+import {
+  clearOpenState,
+  readOpenState,
+  writeOpenState,
+} from "../lib/page-state";
 import { buildShareTooltip, buildTodoShareUrl } from "../lib/share";
 import {
   normalizeTodo,
@@ -42,11 +47,26 @@ const dense = ref(false);
 const loading = ref(false);
 const error = ref("");
 /** 审核入口解析出的详情目标：为空表示停留在列表。 */
-const sqlDetail = ref<SqlWorkflowRow | null>(null);
-const privilegeDetail = ref<PrivilegeApplyRow | null>(null);
+const savedTodoDetail = readOpenState(getConnectionId(), "todoDetail");
+const sqlDetail = ref<SqlWorkflowRow | null>(
+  savedTodoDetail?.kind === "sql" ? (savedTodoDetail.row as SqlWorkflowRow) : null,
+);
+const privilegeDetail = ref<PrivilegeApplyRow | null>(
+  savedTodoDetail?.kind === "privilege" ? (savedTodoDetail.row as PrivilegeApplyRow) : null,
+);
 /** 正在解析详情的 auditId，用来禁用对应行的审核按钮。 */
 const opening = ref(0);
 let debounce: ReturnType<typeof setTimeout> | undefined;
+
+watch([sqlDetail, privilegeDetail], ([sql, privilege]) => {
+  if (sql) {
+    writeOpenState(getConnectionId(), "todoDetail", { kind: "sql", row: sql });
+  } else if (privilege) {
+    writeOpenState(getConnectionId(), "todoDetail", { kind: "privilege", row: privilege });
+  } else {
+    clearOpenState(getConnectionId(), "todoDetail");
+  }
+});
 
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)));
 const range = computed(() => todoRowRange(page.value, PAGE_SIZE, total.value));

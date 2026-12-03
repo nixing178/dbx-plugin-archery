@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
-import { archeryApi } from "../api";
+import { computed, onMounted, ref, watch } from "vue";
+import { archeryApi, getConnectionId } from "../api";
 import { t } from "../i18n";
 import { describeError } from "../lib/errors";
 import { normalizeWorkflowLog } from "../lib/privilege";
@@ -26,6 +26,7 @@ import {
 import { saveTextFile } from "../lib/download";
 import { writeClipboard } from "../lib/clipboard";
 import { buildWorkflowShareUrl } from "../lib/share";
+import { readOpenState, writeOpenState } from "../lib/page-state";
 import type {
   SqlSubmitPrefill,
   SqlWorkflowRow,
@@ -55,13 +56,27 @@ const detail = ref(normalizeSqlWorkflowDetail(null));
 const grid = ref<WorkflowGridRow[]>([]);
 const loading = ref(true);
 const detailError = ref("");
-const tab = ref<"detail" | "log">("detail");
+const savedOpen = readOpenState(getConnectionId(), "workflowDetail");
+const savedForRow = savedOpen?.workflowId === props.row.id ? savedOpen : null;
+const tab = ref<"detail" | "log">(savedForRow?.tab ?? "detail");
 const sqlKeyword = ref("");
 const dense = ref(false);
 const expanded = ref<number[]>([]);
-const auditOpen = ref(false);
-const actionKind = ref<"" | "execute" | "schedule" | "cancel" | "alterRunDate">("");
-const rollbackOpen = ref(false);
+const auditOpen = ref(savedForRow?.auditOpen ?? false);
+const actionKind = ref<"" | "execute" | "schedule" | "cancel" | "alterRunDate">(
+  savedForRow?.actionKind ?? "",
+);
+const rollbackOpen = ref(savedForRow?.rollbackOpen ?? false);
+
+watch([tab, auditOpen, actionKind, rollbackOpen], () => {
+  writeOpenState(getConnectionId(), "workflowDetail", {
+    workflowId: props.row.id,
+    tab: tab.value,
+    auditOpen: auditOpen.value,
+    actionKind: actionKind.value,
+    rollbackOpen: rollbackOpen.value,
+  });
+});
 const rollbackDownloading = ref(false);
 const logRows = ref<WorkflowLogRow[]>([]);
 const logKeyword = ref("");
@@ -335,7 +350,11 @@ function openOtherInstance(): void {
   emit("commit", otherInstancePrefill.value);
 }
 
-onMounted(load);
+onMounted(() => {
+  void load();
+  // 恢复的是日志页签时，日志列表是空的需要重新拉取。
+  if (tab.value === "log") void openLogs();
+});
 </script>
 
 <template>

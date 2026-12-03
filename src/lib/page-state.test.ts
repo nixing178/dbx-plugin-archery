@@ -1,17 +1,25 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   canRestoreCheckState,
+  clearAuditDetailState,
   clearPageState,
   clearSqlDraft,
+  clearOpenState,
   clearSubmitPageState,
+  readAuditDetailState,
+  readOpenState,
   readDictState,
   readSqlUiState,
   readSubmitPageState,
   submitSessionKey,
+  writeAuditDetailState,
   writeDictState,
+  writeOpenState,
   writeSqlDraft,
   writeSubmitPageState,
+  type AuditDetailState,
   type DictPageState,
+  type OpenState,
   type SqlDraftState,
   type SubmitPageState,
 } from "./page-state";
@@ -72,6 +80,36 @@ const submitState: SubmitPageState = {
     runDateStart: "",
     runDateEnd: "",
   },
+};
+
+const detailState: AuditDetailState = {
+  workflowId: 5338,
+  row: {
+    id: 5338,
+    workflowName: "DDL - 车辆表结构修改",
+    engineerDisplay: "廖思源",
+    status: "workflow_finish",
+    isBackup: true,
+    createTime: "2026-11-02 10:31:10",
+    instanceName: "test-express-rw",
+    dbName: "schedule-dev",
+    groupName: "Test-Express",
+    syntaxType: 1,
+    exportFormat: "",
+  },
+};
+
+const workflowDetailOpen: OpenState["workflowDetail"] = {
+  workflowId: 5338,
+  tab: "log",
+  auditOpen: true,
+  actionKind: "",
+  rollbackOpen: false,
+};
+
+const dictMetaOpen: OpenState["dictMeta"] = {
+  tableName: "orders",
+  row: { name: "orders", comment: "订单", dbName: "demo_shop" },
 };
 
 beforeEach(() => clearPageState());
@@ -183,4 +221,43 @@ describe("pageState", () => {
     expect(readSubmitPageState("c1")).toBeNull();
     expect(readSqlUiState("c1")).toBeNull();
   });
+
+  it("详情页打开状态按连接保存并可单独清空", () => {
+    writeAuditDetailState("c1", detailState);
+    writeAuditDetailState("c2", {
+      ...detailState,
+      workflowId: 5337,
+      row: { ...detailState.row, id: 5337 },
+    });
+    expect(readAuditDetailState("c1")).toEqual(detailState);
+    expect(readAuditDetailState("c2")?.workflowId).toBe(5337);
+    const copy = readAuditDetailState("c1");
+    if (!copy) throw new Error("detail state missing");
+    copy.row.workflowName = "改过的";
+    expect(readAuditDetailState("c1")?.row.workflowName).toBe("DDL - 车辆表结构修改");
+    clearAuditDetailState("c1");
+    expect(readAuditDetailState("c1")).toBeNull();
+    expect(readSubmitPageState("c1")).toBeNull();
+  });
+
+  it("通用打开状态按 key 与连接隔离，读出的是副本", () => {
+    expect(readOpenState("c1", "workflowDetail")).toBeNull();
+    writeOpenState("c1", "workflowDetail", workflowDetailOpen);
+    writeOpenState("c1", "dictMeta", dictMetaOpen);
+    writeOpenState("c2", "workflowDetail", { ...workflowDetailOpen, tab: "detail" });
+
+    expect(readOpenState("c1", "workflowDetail")).toEqual(workflowDetailOpen);
+    expect(readOpenState("c1", "dictMeta")).toEqual(dictMetaOpen);
+    expect(readOpenState("c2", "workflowDetail")?.tab).toBe("detail");
+
+    const copy = readOpenState("c1", "workflowDetail");
+    if (!copy) throw new Error("open state missing");
+    copy.tab = "detail";
+    expect(readOpenState("c1", "workflowDetail")?.tab).toBe("log");
+
+    clearOpenState("c1", "workflowDetail");
+    expect(readOpenState("c1", "workflowDetail")).toBeNull();
+    expect(readOpenState("c1", "dictMeta")).toEqual(dictMetaOpen);
+  });
+
 });

@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
-import { archeryApi } from "../api";
+import { computed, onMounted, ref, watch } from "vue";
+import { archeryApi, getConnectionId } from "../api";
 import { t } from "../i18n";
 import { describeError } from "../lib/errors";
 import { writeClipboard } from "../lib/clipboard";
+import { readOpenState, writeOpenState } from "../lib/page-state";
 import { saveTextFile } from "../lib/download";
 import {
   buildRollbackFile,
@@ -31,7 +32,12 @@ const error = ref("");
 const keyword = ref("");
 const dense = ref(false);
 const expanded = ref<number[]>([]);
-const submitOpen = ref(false);
+const savedOpen = readOpenState(getConnectionId(), "rollback");
+const submitOpen = ref(savedOpen?.workflowId === props.row.id && savedOpen.submitOpen);
+
+watch(submitOpen, (open) => {
+  writeOpenState(getConnectionId(), "rollback", { workflowId: props.row.id, submitOpen: open });
+});
 const submitting = ref(false);
 const submitError = ref("");
 const groups = ref<SqlWorkflowOption[]>([]);
