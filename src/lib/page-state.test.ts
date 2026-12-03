@@ -11,6 +11,7 @@ import {
   readDictState,
   readSqlUiState,
   readSubmitPageState,
+  resetPageState,
   submitSessionKey,
   writeAuditDetailState,
   writeDictState,
@@ -260,4 +261,39 @@ describe("pageState", () => {
     expect(readOpenState("c1", "dictMeta")).toEqual(dictMetaOpen);
   });
 
+  it("按页面重置时清空该页全部缓存，不影响其他页面", () => {
+    writeDictState("c1", dictState);
+    writeSqlDraft("c1", draftState);
+    writeAuditDetailState("c1", detailState);
+    writeSubmitPageState("c1", submitState);
+    writeOpenState("c1", "workflowDetail", workflowDetailOpen);
+    writeOpenState("c1", "dictMeta", dictMetaOpen);
+    writeOpenState("c1", "privileges", {
+      tab: "mine",
+      detailRow: null,
+      applyOpen: false,
+      auditRow: null,
+      logRow: null,
+    });
+    writeOpenState("c1", "todoDetail", { kind: "sql", row: detailState.row });
+
+    resetPageState("c1", "audit:online");
+    expect(readSqlUiState("c1")).toBeNull();
+    expect(readAuditDetailState("c1")).toBeNull();
+    expect(readSubmitPageState("c1")).toBeNull();
+    expect(readOpenState("c1", "workflowDetail")).toBeNull();
+    expect(readDictState("c1")).toEqual(dictState);
+    expect(readOpenState("c1", "dictMeta")).toEqual(dictMetaOpen);
+    expect(readOpenState("c1", "privileges")).not.toBeNull();
+
+    resetPageState("c1", "dict");
+    expect(readDictState("c1")).toBeNull();
+    expect(readOpenState("c1", "dictMeta")).toBeNull();
+    expect(readOpenState("c1", "privileges")).not.toBeNull();
+
+    resetPageState("c1", "grant");
+    expect(readOpenState("c1", "privileges")).toBeNull();
+    resetPageState("c1", "todo");
+    expect(readOpenState("c1", "todoDetail")).toBeNull();
+  });
 });

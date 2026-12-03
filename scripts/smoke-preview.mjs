@@ -266,14 +266,12 @@ checks.todoBellReenter =
   (await page.locator(".todo-table tbody tr").count()) === 2 &&
   (await page.locator(".todo-table tbody").innerText()).includes("查询权限申请");
 
-// 停在详情页时点铃铛：打开状态保留，仍停在工单详情
+// 停在详情页时点铃铛：重复进入待办页，回到初始列表
 await page.locator(".todo-table tbody tr").first().locator(".btn-quiet:not(.todo-share)").click();
 await page.waitForSelector(".workflow-grid", { timeout: 8000 });
 await page.locator(".app-header-right .header-icon").first().click();
-await page.waitForTimeout(400);
-checks.todoBellFromDetail = (await page.locator(".workflow-grid").count()) === 1;
-await page.locator(".privilege-back").click();
 await page.waitForSelector(".todo-table", { timeout: 8000 });
+checks.todoBellFromDetail = (await page.locator(".workflow-grid").count()) === 0;
 
 // 切到 SQL 查询工作台：父项只展开，二级菜单才导航
 // 侧栏所有分组的二级项都渲染在 DOM 里，按「SQL查询」分组取数，别数全部
@@ -1241,15 +1239,13 @@ if ((await page.locator(".privilege-filters select").count()) === 3) {
 
 await page.screenshot({ path: "preview/smoke-privileges.png", fullPage: true });
 
-// 再次点击左侧菜单：页签打开状态保留在「我的权限」
+// 再次点击左侧菜单：重复进入权限页，回到初始「申请工单」页签
 await page.locator(".side-nav .nav-child", { hasText: "权限管理" }).click();
 await page.waitForTimeout(700);
-checks.privilegeMenuKeepsTab = (
+checks.privilegeMenuResetsTab = (
   await page.locator(".privilege-toolbar .btn-default.is-on").innerText()
-).includes("我的权限");
+).includes("申请工单");
 await page.screenshot({ path: "preview/smoke-privilege-reset.png", fullPage: true });
-await page.locator(".privilege-toolbar .btn-default", { hasText: "申请工单" }).click();
-await page.waitForTimeout(500);
 
 // 工单详情：点工单名称进入，展示审批流、其他信息 9 列与数据库清单
 await page.locator(".privilege-title-link").first().click();
@@ -1980,6 +1976,26 @@ checks.workflowDraftSubmittedAfterRestore =
 await page.locator(".side-nav .nav-child", { hasText: "在线查询" }).click();
 await page.waitForTimeout(400);
 checks.backToQuery = (await page.locator(".query-panel").count()) === 1;
+
+// 排除「在线查询」：重复点同一菜单不重置查询页签
+const tabsBeforeRepeat = await page.locator(".panel-head-tab").count();
+await page.locator(".panel-head-add").click();
+await page.waitForTimeout(300);
+const tabsAfterAdd = await page.locator(".panel-head-tab").count();
+await page.locator(".side-nav .nav-child", { hasText: "在线查询" }).click();
+await page.waitForTimeout(400);
+checks.repeatQueryMenuKeepsTabs =
+  tabsAfterAdd > tabsBeforeRepeat &&
+  (await page.locator(".panel-head-tab").count()) === tabsAfterAdd;
+
+// 重复点击当前菜单：SQL上线详情已打开时再点同一菜单，回到初始列表
+await page.locator(".side-nav .nav-child", { hasText: "SQL上线" }).click();
+await page.waitForSelector(".workflow-table", { timeout: 8000 });
+await page.locator(".workflow-table .privilege-title-link").first().click();
+await page.waitForSelector(".workflow-grid", { timeout: 8000 });
+await page.locator(".side-nav .nav-child", { hasText: "SQL上线" }).click();
+await page.waitForSelector(".workflow-table", { timeout: 8000 });
+checks.repeatMenuResetsDetail = (await page.locator(".workflow-grid").count()) === 0;
 
 // 2FA：验证码框只展示连接配置里选定的方式，不允许临时切换
 const otpPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });

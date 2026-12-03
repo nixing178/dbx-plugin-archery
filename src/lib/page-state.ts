@@ -232,6 +232,39 @@ export function clearOpenState(connectionId: string, key: keyof OpenState): void
   store.set(connectionId, { ...current, open });
 }
 
+/** 重复点击当前菜单时按页面清空缓存，其余页面状态不受影响。 */
+export function resetPageState(connectionId: string, pageKey: string): void {
+  const next = { ...read(connectionId) };
+  const clearOpenKeys = (keys: (keyof OpenState)[]): void => {
+    if (!next.open) return;
+    const open = { ...next.open };
+    for (const key of keys) delete open[key];
+    next.open = Object.keys(open).length > 0 ? open : undefined;
+  };
+
+  switch (pageKey) {
+    case "audit:online":
+      delete next.sqlDraft;
+      delete next.submitPage;
+      delete next.auditDetail;
+      clearOpenKeys(["auditLog", "workflowDetail", "rollback"]);
+      break;
+    case "dict":
+      delete next.dict;
+      clearOpenKeys(["dictMeta"]);
+      break;
+    case "grant":
+      clearOpenKeys(["privileges", "privilegeDetail"]);
+      break;
+    case "todo":
+      clearOpenKeys(["todoDetail", "privilegeDetail"]);
+      break;
+    default:
+      return;
+  }
+  store.set(connectionId, next);
+}
+
 /** 不传 connectionId 时清空全部连接的状态。 */
 export function clearPageState(connectionId?: string): void {
   if (connectionId === undefined) {

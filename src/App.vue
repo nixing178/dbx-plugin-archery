@@ -18,6 +18,7 @@ import {
   type Route,
 } from "./lib/nav";
 import { parseRangeLabel } from "./lib/dashboard";
+import { resetPageState } from "./lib/page-state";
 import { presetRangeWithOffset } from "./lib/date-range";
 import {
   applyGroupChange,
@@ -534,6 +535,12 @@ function parseRouteKey(value: string): Route | null {
 }
 
 function go(next: Route): void {
+  const nextKey = routeKey(next);
+  // 重复点击当前菜单＝强制回到该页初始状态；「在线查询」例外，保留页签与工作区。
+  // 切到别的页面仍保留各自的打开状态。
+  if (routeKey(route.value) === nextKey && nextKey !== "query") {
+    resetPageState(getConnectionId(), nextKey);
+  }
   navEntry.value += 1;
   route.value = next;
   if (next.page === "query") {
@@ -1446,6 +1453,7 @@ watch(
 
         <DashboardView
           v-if="route.page === 'dashboard'"
+          :key="navEntry"
           :overview="overview"
           :instances="instances"
           :payload="dashboardPayload"
@@ -1781,6 +1789,7 @@ watch(
 
         <HistoryView
           v-else-if="route.page === 'history'"
+          :key="navEntry"
           :instances="instances"
           @load="loadHistory"
           @toast="(text) => toast(text)"
@@ -1788,6 +1797,7 @@ watch(
 
         <DescribeView
           v-else-if="route.page === 'describe'"
+          :key="navEntry"
           :loading="describeView.loading"
           :error="describeView.error"
           :table="describeView.table"
@@ -1830,6 +1840,7 @@ watch(
 
         <PlaceholderView
           v-else-if="placeholderPage"
+          :key="navEntry"
           :route="route"
           @back="go({ page: 'query' })"
         />
