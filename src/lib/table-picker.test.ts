@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterTables, moveIndex, optionWindow } from "./table-picker";
+import { filterTables, moveIndex, optionWindow, orderedOptionWindow } from "./table-picker";
 
 const tables = ["biz_customer", "addr_geo_location", "biz_drivers", "Addr_Log", "orders"];
 
@@ -47,6 +47,30 @@ describe("optionWindow", () => {
   it("keeps prefix matches first so typed keywords land on top", () => {
     const { visible } = optionWindow(many, "db_249", 200);
     expect(visible).toEqual(["db_249"]);
+  });
+});
+
+describe("orderedOptionWindow", () => {
+  const statuses = [
+    "workflow_manreviewing",
+    "workflow_review_pass",
+    "workflow_timingtask",
+    "workflow_queuing",
+    "workflow_executing",
+    "workflow_finish",
+    "workflow_abort",
+    "workflow_autoreviewwrong",
+    "workflow_exception",
+  ];
+
+  it("keeps the supplied business order instead of sorting by raw value", () => {
+    expect(orderedOptionWindow(statuses, "", 200)).toEqual({ visible: statuses, hidden: 0 });
+  });
+
+  it("still caps long ordered lists", () => {
+    const { visible, hidden } = orderedOptionWindow(statuses, "", 4);
+    expect(visible).toEqual(statuses.slice(0, 4));
+    expect(hidden).toBe(5);
   });
 });
 

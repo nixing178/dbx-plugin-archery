@@ -40,6 +40,22 @@ export function optionWindow(
   };
 }
 
+/** 业务候选窗口：保留调用方给定的顺序，只做关键字过滤和窗口截断。 */
+export function orderedOptionWindow(
+  options: string[],
+  keyword: string,
+  limit = 200,
+): { visible: string[]; hidden: number } {
+  const term = keyword.trim().toLowerCase();
+  const matched = term
+    ? options.filter((name) => name.toLowerCase().includes(term))
+    : options;
+  return {
+    visible: matched.slice(0, limit),
+    hidden: Math.max(0, matched.length - limit),
+  };
+}
+
 /** 上下键在候选列表里移动，越界时环绕；空列表返回 -1。 */
 export function moveIndex(current: number, delta: number, total: number): number {
   if (total <= 0) return -1;

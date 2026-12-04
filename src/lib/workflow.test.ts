@@ -33,32 +33,40 @@ function form(patch: Partial<SqlSubmitForm> = {}): SqlSubmitForm {
 
 describe("workflowStatusMeta", () => {
   // Archery v1.14 SqlWorkflow.status 的 9 个取值，见 sql/models.py SQL_WORKFLOW_CHOICES。
-  const cases: Array<[string, string, string]> = [
-    ["workflow_manreviewing", "warn", "workflow.status.manreviewing"],
-    ["workflow_review_pass", "ok", "workflow.status.reviewPass"],
-    ["workflow_timingtask", "warn", "workflow.status.timingtask"],
-    ["workflow_queuing", "warn", "workflow.status.queuing"],
-    ["workflow_executing", "warn", "workflow.status.executing"],
-    ["workflow_finish", "ok", "workflow.status.finish"],
-    ["workflow_abort", "muted", "workflow.status.abort"],
-    ["workflow_autoreviewwrong", "danger", "workflow.status.autoreviewwrong"],
-    ["workflow_exception", "danger", "workflow.status.exception"],
+  const cases: Array<[string, string, string, string]> = [
+    ["workflow_manreviewing", "waiting", "workflow.status.manreviewing", "clock"],
+    ["workflow_review_pass", "passed", "workflow.status.reviewPass", "check"],
+    ["workflow_timingtask", "scheduled", "workflow.status.timingtask", "calendar"],
+    ["workflow_queuing", "queued", "workflow.status.queuing", "queue"],
+    ["workflow_executing", "running", "workflow.status.executing", "play"],
+    ["workflow_finish", "finished", "workflow.status.finish", "flag"],
+    ["workflow_abort", "aborted", "workflow.status.abort", "stop"],
+    ["workflow_autoreviewwrong", "autorejected", "workflow.status.autoreviewwrong", "reject"],
+    ["workflow_exception", "exception", "workflow.status.exception", "alert"],
   ];
 
   it("maps every Archery workflow status", () => {
-    for (const [status, tone, labelKey] of cases) {
-      expect(workflowStatusMeta(status)).toEqual({ tone, labelKey });
+    for (const [status, tone, labelKey, icon] of cases) {
+      expect(workflowStatusMeta(status)).toEqual({ tone, labelKey, icon });
     }
+  });
+
+  it("uses a distinct tone and icon for every status", () => {
+    expect(new Set(cases.map(([, tone]) => tone)).size).toBe(cases.length);
+    expect(new Set(cases.map(([, , , icon]) => icon)).size).toBe(cases.length);
+    expect(cases.some(([, tone]) => tone === "muted")).toBe(false);
   });
 
   it("falls back to a muted label for unknown or empty status", () => {
     expect(workflowStatusMeta("")).toEqual({
       tone: "muted",
       labelKey: "workflow.status.unknown",
+      icon: "info",
     });
     expect(workflowStatusMeta("workflow_brand_new")).toEqual({
       tone: "muted",
       labelKey: "workflow.status.unknown",
+      icon: "info",
     });
   });
 });

@@ -389,7 +389,11 @@ onMounted(() => {
         <header class="workflow-detail-head" :class="`is-${statusMeta.tone}`">
           <div class="workflow-title-row">
             <h3 class="workflow-title">{{ detail.title || row.workflowName }}</h3>
-            <span class="privilege-status workflow-status-pill" :class="`is-${statusMeta.tone}`">
+            <span
+              class="privilege-status workflow-status workflow-status-pill has-status-icon"
+              :class="`is-${statusMeta.tone}`"
+            >
+              <NavIcon :name="statusMeta.icon" :size="10" class="workflow-status-icon" />
               {{ t(statusMeta.labelKey) }}
             </span>
             <span class="workflow-type-chip">{{ typeText }}</span>
@@ -458,9 +462,10 @@ onMounted(() => {
               <span class="workflow-info-value" :title="field.value || '-'">
                 <span
                   v-if="isStatusField(field)"
-                  class="privilege-status"
+                  class="privilege-status workflow-status has-status-icon"
                   :class="`is-${statusMeta.tone}`"
                 >
+                  <NavIcon :name="statusMeta.icon" :size="10" class="workflow-status-icon" />
                   {{ field.value }}
                 </span>
                 <template v-else>{{ field.value || "-" }}</template>

@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { t } from "../i18n";
 import { groupedOptionWindow, type PickerOptionGroup } from "../lib/instance-options";
-import { moveIndex, optionWindow } from "../lib/table-picker";
+import { moveIndex, optionWindow, orderedOptionWindow } from "../lib/table-picker";
 import NavIcon from "./NavIcon.vue";
 
 /**
@@ -24,6 +24,16 @@ const props = defineProps<{
   clearable?: boolean;
   /** 候选超过 limit 条时只渲染前 limit 条。 */
   limit?: number;
+  /** 候选文案映射：未命中时显示原始值。 */
+  optionLabels?: Record<string, string>;
+  /** 候选色调映射：命中时给触发器和候选项加 is-<tone> 类。 */
+  optionTones?: Record<string, string>;
+  /** 候选图标映射：命中时在触发器和候选项前显示 NavIcon。 */
+  optionIcons?: Record<string, string>;
+  /** 隐藏搜索框：候选很少时用。 */
+  hideSearch?: boolean;
+  /** 保留候选原始顺序：状态这类有业务顺序的字典用。 */
+  keepOrder?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -35,6 +45,7 @@ const keyword = ref("");
 const opened = ref(false);
 const cursor = ref(-1);
 const root = ref<HTMLElement | null>(null);
+const trigger = ref<HTMLElement | null>(null);
 const search = ref<HTMLInputElement | null>(null);
 
 const window_ = computed(() => {
@@ -42,12 +53,27 @@ const window_ = computed(() => {
     const result = groupedOptionWindow(props.groups, keyword.value, props.limit ?? 200);
     return { groups: result.groups, hidden: result.hidden };
   }
-  const result = optionWindow(props.options ?? [], keyword.value, props.limit ?? 200);
+  const result = props.keepOrder
+    ? orderedOptionWindow(props.options ?? [], keyword.value, props.limit ?? 200)
+    : optionWindow(props.options ?? [], keyword.value, props.limit ?? 200);
   return { groups: [{ label: "", names: result.visible }], hidden: result.hidden };
 });
 const windowGroups = computed(() => window_.value.groups);
 const visible = computed(() => windowGroups.value.flatMap((group) => group.names));
 const hidden = computed(() => window_.value.hidden);
+
+function labelOf(value: string): string {
+  return props.optionLabels?.[value] ?? value;
+}
+
+function toneClass(value: string): string {
+  const tone = props.optionTones?.[value];
+  return tone ? `is-${tone}` : "";
+}
+
+function iconOf(value: string): string {
+  return props.optionIcons?.[value] ?? "";
+}
 
 function toggle(): void {
   if (props.disabled) return;
@@ -60,7 +86,11 @@ function toggle(): void {
   const picked = visible.value.findIndex((name) => name === props.modelValue);
   cursor.value = picked >= 0 ? picked : visible.value.length > 0 ? 0 : -1;
   emit("open");
-  void nextTick(() => search.value?.focus());
+  if (props.hideSearch) {
+    void nextTick(() => trigger.value?.focus());
+  } else {
+    void nextTick(() => search.value?.focus());
+  }
 }
 
 function close(): void {
@@ -106,6 +136,17 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
+function onTriggerKeydown(event: KeyboardEvent): void {
+  if (opened.value && props.hideSearch) {
+    onKeydown(event);
+    return;
+  }
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    toggle();
+  }
+}
+
 function onDocumentClick(event: MouseEvent): void {
   if (!opened.value) return;
   if (root.value && !root.value.contains(event.target as Node)) close();
@@ -119,20 +160,35 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onDocumentClick)
   <div
     ref="root"
     class="picker"
-    :class="{ 'is-open': opened, 'is-disabled': disabled, 'has-clear': clearable && modelValue }"
+    :class="{
+      'is-open': opened,
+      'is-disabled': disabled,
+      'has-clear': clearable && modelValue,
+      'has-option-tone': !!optionTones,
+      'has-option-icon': !!optionIcons,
+    }"
   >
     <div
+      ref="trigger"
       class="picker-trigger"
+      :class="toneClass(modelValue)"
       role="combobox"
       :aria-expanded="opened"
       :aria-disabled="disabled"
       :tabindex="disabled ? -1 : 0"
-      :title="modelValue || placeholder"
+      :title="labelOf(modelValue) || placeholder"
       @mousedown.prevent="toggle"
-      @keydown.enter.prevent="toggle"
-      @keydown.space.prevent="toggle"
+      @keydown="onTriggerKeydown"
     >
-      <span v-if="modelValue" class="picker-value">{{ modelValue }}</span>
+      <span v-if="modelValue" class="picker-value">
+        <NavIcon
+          v-if="iconOf(modelValue)"
+          :name="iconOf(modelValue)"
+          :size="11"
+          class="picker-value-icon"
+        />
+        <span>{{ labelOf(modelValue) }}</span>
+      </span>
       <span v-else class="picker-placeholder">{{ placeholder }}</span>
       <span
         v-if="clearable && modelValue && !disabled"
@@ -147,7 +203,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onDocumentClick)
     </div>
 
     <div v-if="opened" class="picker-pop">
-      <label class="picker-search">
+      <label v-if="!hideSearch" class="picker-search">
         <NavIcon name="search" :size="12" />
         <input
           ref="search"
@@ -175,11 +231,20 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onDocumentClick)
             v-for="name in group.names"
             :key="name"
             class="picker-item"
-            :class="{ active: visible.indexOf(name) === cursor, picked: name === modelValue }"
+            :class="[
+              { active: visible.indexOf(name) === cursor, picked: name === modelValue },
+              toneClass(name),
+            ]"
             @mouseenter="cursor = visible.indexOf(name)"
             @mousedown.prevent="pick(name)"
           >
-            <span class="picker-item-name">{{ name }}</span>
+            <NavIcon
+              v-if="iconOf(name)"
+              :name="iconOf(name)"
+              :size="11"
+              class="picker-item-icon"
+            />
+            <span class="picker-item-name">{{ labelOf(name) }}</span>
             <NavIcon v-if="name === modelValue" name="check" :size="12" class="picker-item-check" />
           </li>
         </template>

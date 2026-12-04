@@ -13,7 +13,17 @@ import type {
 import { normalizeReviewNode } from "./privilege";
 import { normalizeInfoFields } from "./workflow-detail";
 
-export type WorkflowTone = "ok" | "warn" | "danger" | "muted";
+export type WorkflowTone =
+  | "waiting"
+  | "passed"
+  | "scheduled"
+  | "queued"
+  | "running"
+  | "finished"
+  | "aborted"
+  | "autorejected"
+  | "exception"
+  | "muted";
 
 /**
  * 列表状态筛选口径：「待我审核」只可能是待审核状态，
@@ -26,24 +36,41 @@ export function workflowScopeStatus(audit: boolean, status: string): string {
 export interface WorkflowStatusMeta {
   tone: WorkflowTone;
   labelKey: string;
+  icon: string;
 }
 
 /** Archery SqlWorkflow.status 的 9 个取值（SQL_WORKFLOW_CHOICES）。 */
 const STATUS_META: Record<string, WorkflowStatusMeta> = {
-  workflow_manreviewing: { tone: "warn", labelKey: "workflow.status.manreviewing" },
-  workflow_review_pass: { tone: "ok", labelKey: "workflow.status.reviewPass" },
-  workflow_timingtask: { tone: "warn", labelKey: "workflow.status.timingtask" },
-  workflow_queuing: { tone: "warn", labelKey: "workflow.status.queuing" },
-  workflow_executing: { tone: "warn", labelKey: "workflow.status.executing" },
-  workflow_finish: { tone: "ok", labelKey: "workflow.status.finish" },
-  workflow_abort: { tone: "muted", labelKey: "workflow.status.abort" },
-  workflow_autoreviewwrong: { tone: "danger", labelKey: "workflow.status.autoreviewwrong" },
-  workflow_exception: { tone: "danger", labelKey: "workflow.status.exception" },
+  workflow_manreviewing: {
+    tone: "waiting",
+    labelKey: "workflow.status.manreviewing",
+    icon: "clock",
+  },
+  workflow_review_pass: { tone: "passed", labelKey: "workflow.status.reviewPass", icon: "check" },
+  workflow_timingtask: {
+    tone: "scheduled",
+    labelKey: "workflow.status.timingtask",
+    icon: "calendar",
+  },
+  workflow_queuing: { tone: "queued", labelKey: "workflow.status.queuing", icon: "queue" },
+  workflow_executing: { tone: "running", labelKey: "workflow.status.executing", icon: "play" },
+  workflow_finish: { tone: "finished", labelKey: "workflow.status.finish", icon: "flag" },
+  workflow_abort: { tone: "aborted", labelKey: "workflow.status.abort", icon: "stop" },
+  workflow_autoreviewwrong: {
+    tone: "autorejected",
+    labelKey: "workflow.status.autoreviewwrong",
+    icon: "reject",
+  },
+  workflow_exception: { tone: "exception", labelKey: "workflow.status.exception", icon: "alert" },
 };
 
 /** 未知状态（新版 Archery 新增状态或空值）统一降级为灰色标签。 */
 export function workflowStatusMeta(status: string): WorkflowStatusMeta {
-  return STATUS_META[status.trim()] ?? { tone: "muted", labelKey: "workflow.status.unknown" };
+  return STATUS_META[status.trim()] ?? {
+    tone: "muted",
+    labelKey: "workflow.status.unknown",
+    icon: "info",
+  };
 }
 
 /**

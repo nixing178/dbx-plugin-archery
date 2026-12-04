@@ -6114,6 +6114,9 @@ button {
    .panel-body 是纵向 flex 容器，这里必须 flex:none —— overflow:hidden 会让
    flex item 的自动最小高度失效，被压缩到只剩标题行高、内容被裁掉 */
 .workflow-detail-head {
+  --head-accent: var(--wf-status-accent, var(--fg-subtle));
+  --head-tint: var(--wf-status-tint, rgba(108, 117, 125, 0.09));
+  --head-border: var(--wf-status-line, var(--border));
   position: relative;
   flex: none;
   margin-bottom: 2px;
@@ -8735,6 +8738,142 @@ button {
   color: #b197fc;
 }
 
+/* SQL 上线工单：9 个状态各用独立色，同一组变量供列表胶囊、详情头和筛选下拉共用 */
+[class~="is-waiting"] {
+  --wf-status-fg: #b45309;
+  --wf-status-line: rgba(180, 83, 9, 0.24);
+  --wf-status-soft: rgba(245, 158, 11, 0.12);
+  --wf-status-accent: #d97706;
+  --wf-status-tint: rgba(245, 158, 11, 0.12);
+}
+[class~="is-passed"] {
+  --wf-status-fg: #0f766e;
+  --wf-status-line: rgba(15, 118, 110, 0.22);
+  --wf-status-soft: rgba(20, 184, 166, 0.11);
+  --wf-status-accent: #0d9488;
+  --wf-status-tint: rgba(20, 184, 166, 0.1);
+}
+[class~="is-scheduled"] {
+  --wf-status-fg: #6d28d9;
+  --wf-status-line: rgba(109, 40, 217, 0.24);
+  --wf-status-soft: rgba(139, 92, 246, 0.11);
+  --wf-status-accent: #7c3aed;
+  --wf-status-tint: rgba(139, 92, 246, 0.12);
+}
+[class~="is-queued"] {
+  --wf-status-fg: #0e7490;
+  --wf-status-line: rgba(14, 116, 144, 0.24);
+  --wf-status-soft: rgba(8, 145, 178, 0.11);
+  --wf-status-accent: #0891b2;
+  --wf-status-tint: rgba(8, 145, 178, 0.12);
+}
+[class~="is-running"] {
+  --wf-status-fg: #1d4ed8;
+  --wf-status-line: rgba(29, 78, 216, 0.24);
+  --wf-status-soft: rgba(59, 130, 246, 0.11);
+  --wf-status-accent: #2563eb;
+  --wf-status-tint: rgba(59, 130, 246, 0.12);
+}
+[class~="is-finished"] {
+  --wf-status-fg: #15803d;
+  --wf-status-line: rgba(21, 128, 61, 0.22);
+  --wf-status-soft: rgba(34, 197, 94, 0.11);
+  --wf-status-accent: #16a34a;
+  --wf-status-tint: rgba(34, 197, 94, 0.1);
+}
+[class~="is-aborted"] {
+  --wf-status-fg: #475569;
+  --wf-status-line: rgba(71, 85, 105, 0.24);
+  --wf-status-soft: rgba(100, 116, 139, 0.12);
+  --wf-status-accent: #64748b;
+  --wf-status-tint: rgba(100, 116, 139, 0.1);
+}
+[class~="is-autorejected"] {
+  --wf-status-fg: #be123c;
+  --wf-status-line: rgba(190, 18, 60, 0.24);
+  --wf-status-soft: rgba(244, 63, 94, 0.11);
+  --wf-status-accent: #e11d48;
+  --wf-status-tint: rgba(244, 63, 94, 0.12);
+}
+[class~="is-exception"] {
+  --wf-status-fg: #c2410c;
+  --wf-status-line: rgba(194, 65, 12, 0.24);
+  --wf-status-soft: rgba(249, 115, 22, 0.11);
+  --wf-status-accent: #ea580c;
+  --wf-status-tint: rgba(249, 115, 22, 0.12);
+}
+[class~="is-muted"] {
+  --wf-status-fg: var(--fg-subtle);
+  --wf-status-line: var(--border);
+  --wf-status-soft: var(--hover);
+  --wf-status-accent: var(--fg-subtle);
+  --wf-status-tint: rgba(108, 117, 125, 0.09);
+}
+
+[data-theme="dark"] [class~="is-waiting"] {
+  --wf-status-fg: #fbbf24;
+  --wf-status-line: rgba(251, 191, 36, 0.3);
+  --wf-status-soft: rgba(251, 191, 36, 0.14);
+  --wf-status-accent: #fbbf24;
+  --wf-status-tint: rgba(251, 191, 36, 0.1);
+}
+[data-theme="dark"] [class~="is-passed"] {
+  --wf-status-fg: #5eead4;
+  --wf-status-line: rgba(94, 234, 212, 0.3);
+  --wf-status-soft: rgba(94, 234, 212, 0.14);
+  --wf-status-accent: #5eead4;
+  --wf-status-tint: rgba(94, 234, 212, 0.1);
+}
+[data-theme="dark"] [class~="is-scheduled"] {
+  --wf-status-fg: #c4b5fd;
+  --wf-status-line: rgba(196, 181, 253, 0.3);
+  --wf-status-soft: rgba(196, 181, 253, 0.14);
+  --wf-status-accent: #c4b5fd;
+  --wf-status-tint: rgba(196, 181, 253, 0.1);
+}
+[data-theme="dark"] [class~="is-queued"] {
+  --wf-status-fg: #67e8f9;
+  --wf-status-line: rgba(103, 232, 249, 0.3);
+  --wf-status-soft: rgba(103, 232, 249, 0.14);
+  --wf-status-accent: #67e8f9;
+  --wf-status-tint: rgba(103, 232, 249, 0.1);
+}
+[data-theme="dark"] [class~="is-running"] {
+  --wf-status-fg: #93c5fd;
+  --wf-status-line: rgba(147, 197, 253, 0.3);
+  --wf-status-soft: rgba(147, 197, 253, 0.14);
+  --wf-status-accent: #93c5fd;
+  --wf-status-tint: rgba(147, 197, 253, 0.1);
+}
+[data-theme="dark"] [class~="is-finished"] {
+  --wf-status-fg: #86efac;
+  --wf-status-line: rgba(134, 239, 172, 0.3);
+  --wf-status-soft: rgba(134, 239, 172, 0.14);
+  --wf-status-accent: #86efac;
+  --wf-status-tint: rgba(134, 239, 172, 0.1);
+}
+[data-theme="dark"] [class~="is-aborted"] {
+  --wf-status-fg: #cbd5e1;
+  --wf-status-line: rgba(203, 213, 225, 0.26);
+  --wf-status-soft: rgba(203, 213, 225, 0.12);
+  --wf-status-accent: #cbd5e1;
+  --wf-status-tint: rgba(203, 213, 225, 0.08);
+}
+[data-theme="dark"] [class~="is-autorejected"] {
+  --wf-status-fg: #fda4af;
+  --wf-status-line: rgba(253, 164, 175, 0.3);
+  --wf-status-soft: rgba(253, 164, 175, 0.14);
+  --wf-status-accent: #fda4af;
+  --wf-status-tint: rgba(253, 164, 175, 0.1);
+}
+[data-theme="dark"] [class~="is-exception"] {
+  --wf-status-fg: #fdba74;
+  --wf-status-line: rgba(253, 186, 116, 0.3);
+  --wf-status-soft: rgba(253, 186, 116, 0.14);
+  --wf-status-accent: #fdba74;
+  --wf-status-tint: rgba(253, 186, 116, 0.1);
+}
+
 /* 状态：软底 + 圆点的胶囊，取代实心色块 */
 .workflow-page .privilege-status {
   display: inline-block;
@@ -8804,6 +8943,49 @@ button {
   border-color: rgba(255, 107, 107, 0.3);
   background: rgba(255, 107, 107, 0.14);
   color: #ff8787;
+}
+
+.workflow-page .privilege-status.workflow-status,
+.workflow-detail-page .privilege-status.workflow-status {
+  border-color: var(--wf-status-line, var(--border));
+  background: var(--wf-status-soft, var(--hover));
+  color: var(--wf-status-fg, var(--fg-subtle));
+}
+.workflow-page .privilege-status.has-status-icon::before {
+  display: none;
+}
+.workflow-status-icon {
+  width: 10px;
+  height: 10px;
+  margin-right: 4px;
+  color: currentColor;
+  stroke-width: 1.8;
+  vertical-align: -1px;
+}
+
+.has-option-icon .picker-value {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.has-option-tone .picker-value {
+  color: var(--wf-status-fg, inherit);
+}
+.has-option-tone .picker-item-name,
+.has-option-tone .picker-item.picked .picker-item-name {
+  color: var(--wf-status-fg, inherit);
+}
+.has-option-tone .picker-item-check,
+.has-option-tone .picker-value-icon,
+.has-option-tone .picker-item-icon,
+.has-option-tone .picker-item.picked .picker-item-icon {
+  color: var(--wf-status-fg, var(--accent));
+}
+.workflow-status-filter {
+  width: 148px;
+}
+.workflow-status-filter .picker-list {
+  max-height: 300px;
 }
 
 /* 发起人：过长时省略，靠列宽和标题提示兜住 */

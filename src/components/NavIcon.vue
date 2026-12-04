@@ -12,6 +12,7 @@ const px = computed(() => props.size ?? 16);
 <template>
   <svg
     class="nav-icon"
+    :data-icon="name"
     :width="px"
     :height="px"
     viewBox="0 0 16 16"
@@ -195,6 +196,38 @@ const px = computed(() => props.size ?? 16);
     <g v-else-if="name === 'clock'">
       <circle cx="8" cy="8" r="5.6" />
       <path d="M8 4.8v3.4l2.3 1.4" />
+    </g>
+
+    <g v-else-if="name === 'calendar'">
+      <rect x="2.2" y="3.4" width="11.6" height="10.4" rx="1.4" />
+      <path d="M5.2 2v2.6M10.8 2v2.6M2.2 6.6h11.6" />
+      <path d="M5.2 9.4h2.2M5.2 11.6h2.2" />
+    </g>
+
+    <g v-else-if="name === 'queue'">
+      <path d="M2.4 4h8.6M2.4 8h8.6M2.4 12h8.6" />
+      <circle cx="12.4" cy="4" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="12.4" cy="8" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="12.4" cy="12" r="0.9" fill="currentColor" stroke="none" />
+    </g>
+
+    <g v-else-if="name === 'play'">
+      <path d="M5 3.2 12.6 8 5 12.8z" />
+    </g>
+
+    <g v-else-if="name === 'flag'">
+      <path d="M4 2.2v11.6" />
+      <path d="M4 3h8.2l-1.4 2.9 1.4 2.9H4" />
+    </g>
+
+    <g v-else-if="name === 'stop'">
+      <rect x="3.2" y="3.2" width="9.6" height="9.6" rx="1.2" />
+      <path d="M6.4 6.4h3.2v3.2H6.4z" />
+    </g>
+
+    <g v-else-if="name === 'reject'">
+      <circle cx="8" cy="8" r="5.8" />
+      <path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" />
     </g>
 
     <g v-else>

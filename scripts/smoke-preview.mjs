@@ -1364,6 +1364,60 @@ checks.workflowRows = (await page.locator(".workflow-table tbody tr").count()) >
 checks.workflowStatus =
   (await page.locator(".workflow-table .privilege-status").count()) > 0 &&
   (await page.locator(".workflow-table").innerText()).includes("已正常结束");
+
+// 筛选下拉：9 个状态各有独立文字色，不复用原来的 4 档语义色
+await page.locator(".workflow-status-filter .picker-trigger").click();
+await page.waitForSelector(".workflow-status-filter .picker-list", { timeout: 4000 });
+const statusToneColors = await page.evaluate(() =>
+  [
+    "waiting",
+    "passed",
+    "scheduled",
+    "queued",
+    "running",
+    "finished",
+    "aborted",
+    "autorejected",
+    "exception",
+  ].map((tone) => {
+    const item = document.querySelector(
+      `.workflow-status-filter .picker-item.is-${tone} .picker-item-name`,
+    );
+    return item ? getComputedStyle(item).color : "";
+  }),
+);
+checks.workflowStatusDropdownColors =
+  statusToneColors.length === 9 &&
+  statusToneColors.every((color) => color && color !== "rgba(0, 0, 0, 0)") &&
+  new Set(statusToneColors).size === 9;
+const statusIconKeys = await page.evaluate(() =>
+  [
+    "waiting",
+    "passed",
+    "scheduled",
+    "queued",
+    "running",
+    "finished",
+    "aborted",
+    "autorejected",
+    "exception",
+  ].map(
+    (tone) =>
+      document
+        .querySelector(`.workflow-status-filter .picker-item.is-${tone} .picker-item-icon`)
+        ?.getAttribute("data-icon") ?? "",
+  ),
+);
+checks.workflowStatusDropdownIcons =
+  statusIconKeys.length === 9 &&
+  statusIconKeys.every(Boolean) &&
+  new Set(statusIconKeys).size === 9;
+checks.workflowStatusPillIcons =
+  (await page.locator(".workflow-table .privilege-status .workflow-status-icon").count()) ===
+  (await page.locator(".workflow-table .privilege-status").count());
+await page.screenshot({ path: "preview/smoke-workflow-status-colors.png", fullPage: true });
+await page.locator(".workflow-status-filter .picker-trigger").click();
+
 checks.workflowNotice = (await page.locator(".app-announcement").innerText()).includes(
   "演示用公告",
 );
@@ -1381,19 +1435,20 @@ await page.waitForTimeout(700);
 checks.workflowAuditOnlyMine =
   (await page.locator(".workflow-table tbody tr").count()) === 1 &&
   (await page.locator(".workflow-table tbody").innerText()).includes("DDL - 车辆表结构修改");
-checks.workflowAuditStatusLocked = await page
-  .locator(".workflow-toolbar select")
-  .first()
-  .isDisabled();
+checks.workflowAuditStatusLocked =
+  (await page.locator(".workflow-status-filter.is-disabled").count()) === 1 &&
+  (await page
+    .locator(".workflow-status-filter .picker-trigger")
+    .getAttribute("aria-disabled")) === "true";
 checks.workflowAuditNoDeniedNotice = (await page.locator(".workflow-audit-denied").count()) === 0;
 await page.screenshot({ path: "preview/smoke-workflow-audit-scope.png", fullPage: true });
 await page.locator(".workflow-scope .btn-default", { hasText: "申请工单" }).click();
 await page.waitForTimeout(700);
 checks.workflowAuditRecovered =
   (await page.locator(".workflow-table tbody tr").count()) > 1 &&
-  !(await page.locator(".workflow-toolbar select").first().isDisabled());
+  (await page.locator(".workflow-status-filter.is-disabled").count()) === 0;
 // 审核列表实例筛选按数据库类型分组（候选只有 id/name，按名字反查类型）
-checks.workflowInstanceGroups = (await groupedSelect(".workflow-toolbar select", 1)).ok;
+checks.workflowInstanceGroups = (await groupedSelect(".workflow-toolbar select", 0)).ok;
 
 // 日期区间：默认最近 30 日，下拉预设与 Archery 的 daterangepicker 对齐
 checks.workflowDateRange = /^\d{4}-\d{2}-\d{2} - \d{4}-\d{2}-\d{2}$/.test(
@@ -1446,6 +1501,18 @@ checks.workflowDetailStaysOpen = (await page.locator(".workflow-title").innerTex
 checks.workflowDetailStatusPill =
   (await page.locator(".workflow-title-row .privilege-status").count()) === 1 &&
   (await page.locator(".workflow-title-row .privilege-status").innerText()).includes("已正常结束");
+checks.workflowDetailStatusColor = await page.evaluate(() => {
+  const head = document.querySelector(".workflow-detail-head.is-finished");
+  const pill = document.querySelector(".workflow-title-row .privilege-status.is-finished");
+  if (!head || !pill) return false;
+  return (
+    getComputedStyle(head).getPropertyValue("--head-accent").trim() === "#16a34a" &&
+    getComputedStyle(pill).color === "rgb(21, 128, 61)"
+  );
+});
+checks.workflowDetailStatusIcon =
+  (await page.locator(".workflow-title-row .privilege-status .workflow-status-icon").count()) ===
+  1;
 // 头部元信息行：实例 / 库 / 组 / 发起人 / 发起时间，不必滚到「其他信息」才看得到
 checks.workflowDetailMeta =
   (await page.locator(".workflow-meta-item").count()) === 5 &&

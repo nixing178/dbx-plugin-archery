@@ -33,6 +33,7 @@ import type {
 } from "../types";
 import DateRangeFilter from "../components/DateRangeFilter.vue";
 import NavIcon from "../components/NavIcon.vue";
+import PickerSelect from "../components/PickerSelect.vue";
 import WorkflowLogDialog from "../components/WorkflowLogDialog.vue";
 import SqlSubmitView from "./SqlSubmitView.vue";
 import SqlWorkflowDetailView from "./SqlWorkflowDetailView.vue";
@@ -109,6 +110,18 @@ const statusFilter = computed({
     status.value = value;
   },
 });
+
+const statusLabels = computed<Record<string, string>>(() =>
+  Object.fromEntries(
+    statusOptions.map((item) => [item, t(workflowStatusMeta(item).labelKey)]),
+  ),
+);
+const statusTones = computed<Record<string, string>>(() =>
+  Object.fromEntries(statusOptions.map((item) => [item, workflowStatusMeta(item).tone])),
+);
+const statusIcons = computed<Record<string, string>>(() =>
+  Object.fromEntries(statusOptions.map((item) => [item, workflowStatusMeta(item).icon])),
+);
 
 function typeText(row: SqlWorkflowRow): string {
   const label = syntaxTypeLabel(row.syntaxType);
@@ -363,18 +376,20 @@ onMounted(() => {
 
         <span class="workflow-toolbar-sep" aria-hidden="true"></span>
 
-        <select
+        <PickerSelect
           v-model="statusFilter"
-          class="form-control form-control-sm workflow-filter"
-          :aria-label="t('workflow.colStatus')"
+          class="workflow-filter workflow-status-filter"
+          :options="statusOptions"
+          :option-labels="statusLabels"
+          :option-tones="statusTones"
+          :option-icons="statusIcons"
+          :placeholder="t('workflow.colStatus')"
           :disabled="scope === 'audit'"
-          @change="changeFilter"
-        >
-          <option value="">{{ t("workflow.colStatus") }}</option>
-          <option v-for="item in statusOptions" :key="item" :value="item">
-            {{ t(workflowStatusMeta(item).labelKey) }}
-          </option>
-        </select>
+          :clearable="true"
+          :hide-search="true"
+          :keep-order="true"
+          @update:model-value="changeFilter"
+        />
 
         <select
           v-model.number="instanceId"
@@ -501,10 +516,15 @@ onMounted(() => {
                   </td>
                   <td>
                     <span
-                      class="privilege-status"
+                      class="privilege-status workflow-status has-status-icon"
                       :class="`is-${workflowStatusMeta(item.row.status).tone}`"
                       :title="t(workflowStatusMeta(item.row.status).labelKey)"
                     >
+                      <NavIcon
+                        :name="workflowStatusMeta(item.row.status).icon"
+                        :size="10"
+                        class="workflow-status-icon"
+                      />
                       {{ t(workflowStatusMeta(item.row.status).labelKey) }}
                     </span>
                   </td>
