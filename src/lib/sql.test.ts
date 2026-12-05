@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   dialectFor,
+  explainJsonSql,
   explainSql,
   formatSql,
   runSteps,
@@ -170,6 +171,43 @@ describe("explainSql", () => {
   it("returns null for unsupported dialects and empty SQL", () => {
     expect(explainSql("select 1", "redis")).toBeNull();
     expect(explainSql("  ", "mysql")).toBeNull();
+  });
+});
+
+describe("explainJsonSql", () => {
+  it("builds native JSON explain for supported dialects", () => {
+    expect(explainJsonSql("select 1", "mysql")).toBe("EXPLAIN FORMAT=JSON select 1");
+    expect(explainJsonSql("select 1", "doris")).toBe("EXPLAIN FORMAT=JSON select 1");
+    expect(explainJsonSql("select 1", "postgres")).toBe("EXPLAIN (FORMAT JSON) select 1");
+    expect(explainJsonSql("select 1", "trino")).toBe(
+      "EXPLAIN (TYPE LOGICAL, FORMAT JSON) select 1",
+    );
+  });
+
+  it("rebuilds from an existing EXPLAIN prefix", () => {
+    expect(explainJsonSql("explain select 1", "mysql")).toBe("EXPLAIN FORMAT=JSON select 1");
+    expect(explainJsonSql("EXPLAIN ANALYZE select 1", "mysql")).toBe(
+      "EXPLAIN FORMAT=JSON select 1",
+    );
+  });
+
+  it("does not stack a second JSON format on an already-JSON explain", () => {
+    expect(explainJsonSql("EXPLAIN FORMAT=JSON select 1", "mysql")).toBe(
+      "EXPLAIN FORMAT=JSON select 1",
+    );
+    expect(explainJsonSql("EXPLAIN (FORMAT JSON) select 1", "postgresql")).toBe(
+      "EXPLAIN (FORMAT JSON) select 1",
+    );
+    expect(explainJsonSql("EXPLAIN (TYPE LOGICAL, FORMAT JSON) select 1", "trino")).toBe(
+      "EXPLAIN (TYPE LOGICAL, FORMAT JSON) select 1",
+    );
+  });
+
+  it("returns null for dialects without native JSON explain and empty SQL", () => {
+    expect(explainJsonSql("select 1", "sqlite")).toBeNull();
+    expect(explainJsonSql("select 1", "oracle")).toBeNull();
+    expect(explainJsonSql("select 1", "redis")).toBeNull();
+    expect(explainJsonSql("  ", "mysql")).toBeNull();
   });
 });
 

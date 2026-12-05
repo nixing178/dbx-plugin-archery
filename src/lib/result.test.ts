@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { Cell } from "../types";
+import type { Cell, QueryResult } from "../types";
 import {
   defaultPageSize,
   escapeDelimited,
+  explainRowsToJson,
   formatCell,
   formatElapsed,
   formatNumber,
@@ -10,11 +11,19 @@ import {
   matchRowIndexes,
   pageSizeChoices,
   paginate,
+  parseNativeExplainJson,
   toCsv,
   toMarkdown,
   toTsv,
   truncate,
 } from "./result";
+
+const queryResultBase: Omit<QueryResult, "columns" | "rows"> = {
+  rowCount: 1,
+  affectedRows: 0,
+  elapsedMs: 1,
+  masked: false,
+};
 
 describe("formatCell", () => {
   it("renders null as NULL and keeps zero", () => {
@@ -158,5 +167,68 @@ describe("result search", () => {
       { text: "aa", match: true },
       { text: "a", match: false },
     ]);
+  });
+});
+
+describe("parseNativeExplainJson", () => {
+  it("parses a MySQL object plan and pretty-prints it", () => {
+    const raw = '{"query_block":{"select_id":1,"table":{"table_name":"orders"}}}';
+    expect(
+      parseNativeExplainJson({
+        ...queryResultBase,
+        columns: ["EXPLAIN"],
+        rows: [[raw]],
+      }),
+    ).toBe(JSON.stringify(JSON.parse(raw), null, 2));
+  });
+
+  it("parses a PostgreSQL array plan", () => {
+    const raw = '[{"Plan":{"Node Type":"Seq Scan"}}]';
+    expect(
+      parseNativeExplainJson({
+        ...queryResultBase,
+        columns: ["QUERY PLAN"],
+        rows: [[raw]],
+      }),
+    ).toBe(JSON.stringify(JSON.parse(raw), null, 2));
+  });
+
+  it("returns null for plain text, invalid JSON and empty results", () => {
+    expect(
+      parseNativeExplainJson({
+        ...queryResultBase,
+        columns: ["EXPLAIN"],
+        rows: [["1\tSIMPLE\torders"]],
+      }),
+    ).toBeNull();
+    expect(
+      parseNativeExplainJson({
+        ...queryResultBase,
+        columns: ["EXPLAIN"],
+        rows: [["{not json}"]],
+      }),
+    ).toBeNull();
+    expect(parseNativeExplainJson({ ...queryResultBase, columns: [], rows: [] })).toBeNull();
+    expect(parseNativeExplainJson(null)).toBeNull();
+  });
+});
+
+describe("explainRowsToJson", () => {
+  it("maps table rows into objects and fills missing cells with null", () => {
+    const text = explainRowsToJson(
+      ["id", "select_type", "Extra"],
+      [
+        [1, "SIMPLE", null],
+        [2, "SUBQUERY"],
+      ],
+    );
+    expect(JSON.parse(text)).toEqual([
+      { id: 1, select_type: "SIMPLE", Extra: null },
+      { id: 2, select_type: "SUBQUERY", Extra: null },
+    ]);
+  });
+
+  it("returns an empty array when there are no columns", () => {
+    expect(explainRowsToJson([], [[1, 2]])).toBe("[]");
   });
 });

@@ -21,7 +21,7 @@ import {
   toTsv,
 } from "../lib/result";
 import { buildXlsx, exportFilename, XLSX_MIME, XlsxTooLargeError } from "../lib/xlsx";
-import type { Cell, QueryResult } from "../types";
+import type { Cell, ExplainJsonState, QueryResult } from "../types";
 
 const props = defineProps<{
   result: QueryResult | null;
@@ -32,6 +32,10 @@ const props = defineProps<{
   rowLimit: number;
   /** 上次导出成功后的目录；「另存为」默认打开这里。 */
   exportDir: string;
+  /** 执行计划页签才显示表格 / JSON 切换。 */
+  explain?: boolean;
+  explainView?: "table" | "json";
+  explainJson?: ExplainJsonState | null;
 }>();
 
 const emit = defineEmits<{
@@ -39,6 +43,7 @@ const emit = defineEmits<{
   toast: [text: string, error?: boolean];
   /** 导出成功后回填目录，由父级持久化到 uiState。 */
   saveDir: [dir: string];
+  explainView: [view: "table" | "json"];
 }>();
 
 const page = ref(1);
@@ -90,6 +95,19 @@ const exportHint = computed(() =>
     ? t("result.exportFilteredHint", { n: formatNumber(matchedIndexes.value.length) })
     : t("result.exportExcelHint"),
 );
+
+/** 执行计划 JSON 视图：表格的搜索 / 分页 / 列配置 / Excel 导出都不适用。 */
+const isJsonView = computed(() => props.explain === true && props.explainView === "json");
+const jsonText = computed(() => props.explainJson?.text ?? "");
+
+function switchView(view: "table" | "json"): void {
+  if (view !== props.explainView) emit("explainView", view);
+}
+
+function copyJson(): void {
+  if (!jsonText.value) return;
+  emit("copy", jsonText.value, t("explain.json"));
+}
 
 /** 与 style.css 的 .column-picker-panel 宽度保持一致。 */
 const PICKER_WIDTH = 300;
@@ -340,7 +358,7 @@ function changePageSize(): void {
 
 <template>
   <div class="panel-body">
-    <div v-if="result || loading || error || info" class="panel-toolbar">
+    <div v-if="result || loading || error || info || explain" class="panel-toolbar">
       <template v-if="result">
         <span>{{ t("result.rows", { n: formatNumber(result.rowCount) }) }}</span>
         <span class="subtle">·</span>
@@ -358,7 +376,37 @@ function changePageSize(): void {
         <span v-if="info" class="subtle" :title="info">{{ info }}</span>
       </template>
       <span class="spacer"></span>
-      <template v-if="result && result.columns.length > 0">
+      <div v-if="explain" class="view-switch" role="group" :aria-label="t('explain.viewMode')">
+        <button
+          type="button"
+          class="btn ghost"
+          :class="{ 'is-active': explainView === 'table' }"
+          :aria-pressed="explainView === 'table'"
+          @click="switchView('table')"
+        >
+          {{ t("explain.viewTable") }}
+        </button>
+        <button
+          type="button"
+          class="btn ghost"
+          :class="{ 'is-active': explainView === 'json' }"
+          :aria-pressed="explainView === 'json'"
+          @click="switchView('json')"
+        >
+          {{ t("explain.viewJson") }}
+        </button>
+      </div>
+      <button
+        v-if="isJsonView"
+        type="button"
+        class="btn ghost"
+        :disabled="!jsonText"
+        :title="t('explain.copyJson')"
+        @click="copyJson"
+      >
+        {{ t("explain.copyJson") }}
+      </button>
+      <template v-if="result && result.columns.length > 0 && !isJsonView">
         <div class="result-search-group">
           <div class="result-search-wrap">
             <NavIcon name="search" :size="13" class="result-search-icon" />
@@ -450,6 +498,14 @@ function changePageSize(): void {
       <span>{{ t("app.loading") }}</span>
     </div>
     <div v-else-if="error" class="error-box">{{ error }}</div>
+    <div v-else-if="isJsonView" class="explain-json">
+      <div v-if="explainJson?.notice" class="explain-json-notice">{{ explainJson.notice }}</div>
+      <div v-if="explainJson?.loading" class="empty">
+        <span class="spinner"></span>
+        <span>{{ t("app.loading") }}</span>
+      </div>
+      <pre v-else class="explain-json-body">{{ jsonText || t("explain.jsonEmpty") }}</pre>
+    </div>
     <div v-else-if="!result" class="empty result-empty">
       <span class="result-empty-icon">
         <NavIcon name="table" :size="22" />

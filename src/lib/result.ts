@@ -1,4 +1,4 @@
-import type { Cell } from "../types";
+import type { Cell, QueryResult } from "../types";
 
 export function formatCell(value: Cell | undefined): string {
   if (value === null || value === undefined) return "NULL";
@@ -94,6 +94,44 @@ export function toMarkdown(columns: string[], rows: Cell[][]): string {
     lines.push(`| ${row.map(escape).join(" | ")} |`);
   }
   return lines.join("\n");
+}
+
+/**
+ * 原生 JSON 执行计划的结果形态：MySQL / PostgreSQL 都把整棵计划树放在
+ * 单列单行的一个 JSON 字符串里。扫描单元格找到第一个合法 JSON（对象或数组）并美化。
+ * 解析不出来返回 null，由调用方回退到表格转换。
+ */
+export function parseNativeExplainJson(result: QueryResult | null): string | null {
+  if (!result || result.columns.length === 0 || result.rows.length === 0) return null;
+  for (const row of result.rows) {
+    for (const cell of row) {
+      if (typeof cell !== "string") continue;
+      const text = cell.trim();
+      if (!text.startsWith("{") && !text.startsWith("[")) continue;
+      try {
+        return JSON.stringify(JSON.parse(text), null, 2);
+      } catch {
+        // 不是 JSON，继续找下一个单元格
+      }
+    }
+  }
+  return null;
+}
+
+/** 方言没有原生 JSON 计划时的回退：把表格列 / 行映射成对象数组再美化。 */
+export function explainRowsToJson(columns: readonly string[], rows: readonly Cell[][]): string {
+  if (columns.length === 0) return "[]";
+  return JSON.stringify(
+    rows.map((row) => {
+      const item: Record<string, Cell | undefined> = {};
+      columns.forEach((name, index) => {
+        item[name] = row[index] ?? null;
+      });
+      return item;
+    }),
+    null,
+    2,
+  );
 }
 
 export interface PageSlice<T> {

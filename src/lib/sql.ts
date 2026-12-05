@@ -230,6 +230,33 @@ export function explainSql(sql: string, dbType: string): string | null {
   return `EXPLAIN ${text}`;
 }
 
+/**
+ * 生成方言原生的 JSON 执行计划语句，供「执行计划 / JSON」模式二次查询使用。
+ * 已经带 EXPLAIN / EXPLAIN ANALYZE 前缀的语句会先剥掉前缀再重建；
+ * 方言没有原生 JSON 计划（如 sqlite / oracle）时返回 null，由调用方回退到表格转换。
+ */
+export function explainJsonSql(sql: string, dbType: string): string | null {
+  const text = sql.trim();
+  const dialect = dialectFor(dbType);
+  if (!text || !dialect) return null;
+  const base = text
+    .replace(/^explain\s+(?:analyze\s+)?/i, "")
+    .replace(/^format\s*=\s*json\s+/i, "")
+    .replace(/^\([^)]*\bformat\s+json\b[^)]*\)\s+/i, "")
+    .trim();
+  if (!base) return null;
+  switch (dialect) {
+    case "mysql":
+      return `EXPLAIN FORMAT=JSON ${base}`;
+    case "postgresql":
+      return `EXPLAIN (FORMAT JSON) ${base}`;
+    case "trino":
+      return `EXPLAIN (TYPE LOGICAL, FORMAT JSON) ${base}`;
+    default:
+      return null;
+  }
+}
+
 /** 单行摘要，用于「常用查询」下拉等窄区域。 */
 export function sqlSummary(sql: string, max = 80): string {
   const text = sql.replace(/\s+/g, " ").trim();

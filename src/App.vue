@@ -42,12 +42,14 @@ import {
   type BulkCloseAction,
 } from "./lib/panels";
 import {
+  explainJsonSql,
   explainSql,
   formatSql,
   runSteps,
   sqlSummary,
   type RunStep,
 } from "./lib/sql";
+import { explainRowsToJson, parseNativeExplainJson } from "./lib/result";
 import {
   SESSION_CHECK_INTERVAL_MS,
   isSessionExpiredKind,
@@ -62,6 +64,7 @@ import {
   type DashboardPayload,
   type DashboardTrends,
   type DescribePanelTab,
+  type ExplainJsonState,
   type InstanceItem,
   type Overview,
   type PanelTab,
@@ -923,7 +926,13 @@ function editorSelection(): { selection: string; cursor?: number } {
  * 执行一条语句；`fresh` 为真时新开一条结果页签（逐条执行的第 2 条起）。
  * 返回是否成功：批量执行时失败即停，不再往下跑。
  */
-async function execute(tab: QueryTab, sql: string, info = "", fresh = false): Promise<boolean> {
+async function execute(
+  tab: QueryTab,
+  sql: string,
+  info = "",
+  fresh = false,
+  explain = false,
+): Promise<boolean> {
   // 就地刷新当前结果页签：想保留上一次结果，用页签右侧的「+」先开一条空的。
   const panel = fresh
     ? pushPanel(tab, createResultPanel(nextResultIndex(tab.panels)))
@@ -935,6 +944,10 @@ async function execute(tab: QueryTab, sql: string, info = "", fresh = false): Pr
   panel.error = "";
   panel.errorKind = "";
   panel.info = "";
+  // 执行计划页签才显示表格 / JSON 切换；每次执行都重置视图与缓存的 JSON 计划。
+  panel.explain = explain;
+  panel.explainView = "table";
+  panel.explainJson = undefined;
   tab.activePanel = panel.id;
   tab.error = "";
   tab.errorKind = "";
@@ -1032,8 +1045,53 @@ async function explain(): Promise<void> {
     return;
   }
   await withRunning(tab, async () => {
-    await execute(tab, plan, t("editor.explainDone"));
+    await execute(tab, plan, t("editor.explainDone"), false, true);
   });
+}
+
+/** 执行计划的表格 / JSON 视图切换；JSON 首次进入时才发起原生计划查询。 */
+async function setExplainView(panel: ResultPanelTab, view: "table" | "json"): Promise<void> {
+  if (!panel.explain) return;
+  panel.explainView = view;
+  if (view !== "json" || panel.explainJson?.fetched || panel.explainJson?.loading) return;
+
+  const tab = active.value;
+  panel.explainJson = { fetched: false, loading: true, text: "", notice: "", fallback: false };
+  const state = panel.explainJson;
+  const fallbackText = explainRowsToJson(
+    panel.result?.columns ?? [],
+    panel.result?.rows ?? [],
+  );
+  const finish = (text: string, notice: string, fallback: boolean) => {
+    state.text = text;
+    state.notice = notice;
+    state.fallback = fallback;
+    state.fetched = true;
+    state.loading = false;
+  };
+
+  const jsonSql = explainJsonSql(panel.sql, instanceOf(tab.instanceName)?.dbType ?? "");
+  if (!jsonSql) {
+    finish(fallbackText, t("explain.jsonFallback"), true);
+    return;
+  }
+  try {
+    const result = await archeryApi.query({
+      instanceName: tab.instanceName,
+      dbName: tab.dbName,
+      sqlContent: jsonSql,
+      limitNum: tab.limitNum,
+    });
+    const native = parseNativeExplainJson(result);
+    finish(native ?? fallbackText, native ? "" : t("explain.jsonFallback"), native === null);
+  } catch (error) {
+    finish(fallbackText, t("explain.jsonFailed", { reason: describeError(error) }), true);
+  }
+}
+
+function onExplainView(view: "table" | "json"): void {
+  const panel = resultPanel.value;
+  if (panel) void setExplainView(panel, view);
 }
 
 function beautify(): void {
@@ -1754,6 +1812,10 @@ watch(
                   :info="resultPanel.info"
                   :row-limit="resultPanel.limitNum"
                   :export-dir="exportDir"
+                  :explain="resultPanel.explain ?? false"
+                  :explain-view="resultPanel.explainView ?? 'table'"
+                  :explain-json="resultPanel.explainJson ?? null"
+                  @explain-view="onExplainView"
                   @copy="copy"
                   @toast="(text, isError) => toast(text, isError)"
                   @save-dir="onExportDir"

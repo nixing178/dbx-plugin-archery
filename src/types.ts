@@ -424,6 +424,19 @@ export interface QueryTab {
 
 export type PanelKey = "result" | "message" | "history" | "describe";
 
+/** 执行计划 JSON 视图的异步状态；普通查询结果不带这个字段。 */
+export interface ExplainJsonState {
+  /** 已完成一次 JSON 计划查询（成功或失败），避免每次切回都重查。 */
+  fetched: boolean;
+  loading: boolean;
+  /** 最终展示的 JSON 文本：原生解析结果或表格回退结果。 */
+  text: string;
+  /** 回退 / 失败提示，展示在 JSON 视图顶部。 */
+  notice: string;
+  /** true 表示不是方言原生 JSON，而是由表格结果转换而来。 */
+  fallback: boolean;
+}
+
 /**
  * 结果面板里的内层 tab：系统 tab（消息 / 查询历史）固定在前且不可关闭，
  * 结果与表结构可多开。标题在渲染时按 kind + 序号 / 表名生成，不落进状态。
@@ -440,6 +453,12 @@ export interface ResultPanelTab {
   error: string;
   errorKind: string;
   info: string;
+  /** 该页签是否由「执行计划」生成：决定表格 / JSON 切换是否可见。 */
+  explain?: boolean;
+  /** 执行计划当前视图，默认表格。 */
+  explainView?: "table" | "json";
+  /** JSON 视图状态，首次切到 JSON 时才填充。 */
+  explainJson?: ExplainJsonState;
 }
 
 export interface DescribePanelTab {

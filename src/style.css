@@ -3675,6 +3675,55 @@ button {
   min-height: 0;
 }
 
+/* 执行计划 JSON 视图：与表格共用工具条，正文用等宽滚动区展示原生计划树。 */
+.view-switch {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+  flex: none;
+}
+.view-switch .btn {
+  border: 0;
+  border-radius: 0;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+.view-switch .btn + .btn {
+  border-left: 1px solid var(--border);
+}
+.view-switch .btn.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.explain-json {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+.explain-json-notice {
+  flex: none;
+  padding: 6px 12px;
+  background: var(--bg-inset);
+  color: var(--fg-muted);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.explain-json-body {
+  flex: 1;
+  margin: 0;
+  padding: 12px 16px;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre;
+  tab-size: 2;
+}
+
 /*
  * 表结构 tab：高度由内容决定。
  * 短 DDL 就地收缩（不再拉满结果面板、下方留大片空白），长 DDL 继续长高，

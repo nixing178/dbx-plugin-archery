@@ -532,6 +532,18 @@ await page.waitForSelector(".data-table tbody tr", { timeout: 8000 });
 checks.explain = (await page.locator(".result-panel").innerText()).includes("执行计划已生成");
 await page.screenshot({ path: "preview/smoke-config.png", fullPage: true });
 
+// 执行计划 JSON 模式：切换后拿到方言原生 JSON 计划树，再切回表格
+await page.locator(".view-switch .btn", { hasText: "JSON" }).click();
+await page.waitForSelector(".explain-json-body", { timeout: 8000 });
+checks.explainJson = (await page.locator(".explain-json-body").innerText()).includes("query_block");
+checks.explainJsonActive = (await page.locator(".view-switch .btn.is-active").innerText()).includes(
+  "JSON",
+);
+await page.screenshot({ path: "preview/smoke-explain-json.png", fullPage: true });
+await page.locator(".view-switch .btn", { hasText: "表格" }).click();
+await page.waitForSelector(".result-panel .data-table tbody tr", { timeout: 8000 });
+checks.explainTableBack = (await page.locator(".result-panel .data-table").count()) === 1;
+
 // 结果页签不再随执行自动新增：查询与执行计划都落回同一条「结果 1」，系统页签钉在最前且不可关
 const resultTabLabels = await page.locator(".result-tabs .nav-tab").allInnerTexts();
 checks.resultTabsNoAutoAdd =
