@@ -567,7 +567,13 @@ func (c *Client) execute(ctx context.Context, call httpCall, authHeader string) 
 		req.Header.Set("Authorization", authHeader)
 	}
 	if c.cfg.SessionMode() {
-		req.Header.Set("Origin", c.baseURL)
+		// Django 的 CSRF Origin 校验只接受 scheme://host[:port]；
+		// baseURL 带上下文路径时不能把路径带进 Origin，否则登录 POST 会被判 403。
+		origin := c.baseURL
+		if parsedURL, parseErr := url.Parse(c.baseURL); parseErr == nil && parsedURL.Host != "" {
+			origin = parsedURL.Scheme + "://" + parsedURL.Host
+		}
+		req.Header.Set("Origin", origin)
 		req.Header.Set("Referer", c.baseURL+"/")
 		// 登录页与 2FA 校验同样受 Django CSRF 保护，不能只在已登录请求里带 token。
 		if call.Method != http.MethodGet && call.Method != http.MethodHead {

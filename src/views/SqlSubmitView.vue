@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { archeryApi, getConnectionId } from "../api";
 import { t } from "../i18n";
 import { describeError } from "../lib/errors";
-import { groupInstances } from "../lib/instance-options";
+import { groupInstancesByDbType } from "../lib/instance-options";
 import {
   canRestoreCheckState,
   clearSqlDraft,
@@ -34,6 +34,7 @@ import type {
 } from "../types";
 import DateTimeRangeField from "../components/DateTimeRangeField.vue";
 import NavIcon from "../components/NavIcon.vue";
+import PickerSelect from "../components/PickerSelect.vue";
 import SqlEditor from "../components/SqlEditor.vue";
 
 const props = defineProps<{
@@ -99,8 +100,15 @@ const checkGridEl = ref<HTMLElement | null>(null);
 let checkScrollFrame = 0;
 let restoringUi = false;
 
-/** 实例下拉按数据库类型分组，原生 select 用 optgroup 表达；提交值仍是实例 id。 */
-const instanceGroups = computed(() => groupInstances(instances.value));
+/** 目标区下拉统一用 PickerSelect：展示名称供搜索，提交值仍换算回资源 id。 */
+const groupOptions = computed(() => groups.value.map((item) => item.name));
+const groupName = computed(
+  () => groups.value.find((item) => item.id === groupId.value)?.name ?? "",
+);
+const instancePickerGroups = computed(() => groupInstancesByDbType(instances.value));
+const instanceName = computed(
+  () => instances.value.find((item) => item.id === instanceId.value)?.name ?? "",
+);
 const currentInstance = computed(() =>
   instances.value.find((item) => item.id === instanceId.value),
 );
@@ -213,13 +221,19 @@ async function loadDatabases(): Promise<void> {
   }
 }
 
-/** 下拉显式 change：预填链路需要 await 实例/库加载，不能再依赖 watch 的异步回调。 */
-async function onGroupChange(): Promise<void> {
+/** PickerSelect 选中的是名称，这里换算回提交所需的资源 id 并级联加载。 */
+async function onGroupPick(name: string): Promise<void> {
+  groupId.value = groups.value.find((item) => item.name === name)?.id ?? 0;
   await loadInstances();
 }
 
-async function onInstanceChange(): Promise<void> {
+async function onInstancePick(name: string): Promise<void> {
+  instanceId.value = instances.value.find((item) => item.name === name)?.id ?? 0;
   await loadDatabases();
+}
+
+function onDatabasePick(name: string): void {
+  dbName.value = name;
 }
 
 watch(sql, () => {
@@ -574,49 +588,40 @@ watch(
 
             <div class="workflow-field-group">
               <p class="workflow-field-legend">{{ t("workflow.groupTarget") }}</p>
-              <select
-                v-model.number="groupId"
-                class="form-control form-control-sm"
-                :aria-label="t('workflow.pickGroup')"
-                :disabled="loadingGroups"
-                @change="onGroupChange"
-              >
-                <option :value="0" disabled>{{ t("workflow.pickGroup") }}</option>
-                <option v-for="group in groups" :key="group.id" :value="group.id">
-                  {{ group.name }}
-                </option>
-              </select>
+              <PickerSelect
+                :model-value="groupName"
+                :options="groupOptions"
+                :placeholder="t('workflow.pickGroup')"
+                :loading="loadingGroups"
+                @update:model-value="onGroupPick"
+              />
               <div v-if="!loadingGroups && groups.length === 0" class="subtle">
                 {{ t("workflow.groupEmpty") }}
               </div>
 
-              <select
-                v-model.number="instanceId"
-                class="form-control form-control-sm"
-                :aria-label="t('workflow.pickInstance')"
-                :disabled="!groupId || loadingInstances"
-                @change="onInstanceChange"
-              >
-                <option :value="0" disabled>{{ t("workflow.pickInstance") }}</option>
-                <optgroup v-for="group in instanceGroups" :key="group.label" :label="group.label">
-                  <option v-for="item in group.items" :key="item.id" :value="item.id">
-                    {{ item.name }}
-                  </option>
-                </optgroup>
-              </select>
+              <PickerSelect
+                :model-value="instanceName"
+                :groups="instancePickerGroups"
+                :placeholder="t('workflow.pickInstance')"
+                :loading="loadingInstances"
+                :disabled="!groupId"
+                @update:model-value="onInstancePick"
+              />
               <div v-if="groupId && !loadingInstances && instances.length === 0" class="subtle">
                 {{ t("workflow.instanceEmpty") }}
               </div>
 
-              <select
-                v-model="dbName"
-                class="form-control form-control-sm"
-                :aria-label="t('workflow.pickDatabase')"
-                :disabled="!instanceId || loadingDatabases"
-              >
-                <option value="" disabled>{{ t("workflow.pickDatabase") }}</option>
-                <option v-for="db in dbOptions" :key="db" :value="db">{{ db }}</option>
-              </select>
+              <PickerSelect
+                :model-value="dbName"
+                :options="dbOptions"
+                :placeholder="t('workflow.pickDatabase')"
+                :loading="loadingDatabases"
+                :disabled="!instanceId"
+                @update:model-value="onDatabasePick"
+              />
+              <div v-if="instanceId && !loadingDatabases && dbOptions.length === 0" class="subtle">
+                {{ t("workflow.databaseEmpty") }}
+              </div>
             </div>
 
             <div class="workflow-field-group">

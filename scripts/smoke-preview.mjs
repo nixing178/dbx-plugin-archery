@@ -1596,15 +1596,15 @@ const commitSqlText = await page.locator(".workflow-submit-editor .cm-content").
 checks.workflowCommitSql = commitSqlText.includes("axle_number");
 // 原工单首行是 `use schedule-dev`，属切换库上下文，不带到新工单
 checks.workflowCommitSqlNoUse = !/\buse\s+`?schedule-dev`?/i.test(commitSqlText);
-checks.workflowCommitGroup =
-  (await page.locator(".workflow-submit-side select").nth(0).inputValue()) === "3";
-checks.workflowCommitInstance =
-  (await page.locator(".workflow-submit-side select").nth(1).inputValue()) === "12";
-// 原工单的库不在资源清单里时也要显示出来（select 兜底选项）
-checks.workflowCommitDatabase =
-  (await page.locator(".workflow-submit-side select").nth(2).inputValue()) === "schedule-dev";
+const submitPickers = page.locator(".workflow-submit-side .picker-trigger");
+checks.workflowCommitGroup = (await submitPickers.nth(0).innerText()).includes("Test-Express");
+checks.workflowCommitInstance = (await submitPickers.nth(1).innerText()).includes(
+  "test-express-rw",
+);
+// 原工单的库不在资源清单里时也要显示出来（picker 兜底选项）
+checks.workflowCommitDatabase = (await submitPickers.nth(2).innerText()).includes("schedule-dev");
 checks.workflowCommitBackup =
-  (await page.locator(".workflow-submit-side select").nth(3).inputValue()) === "true";
+  (await page.locator(".workflow-submit-side select").first().inputValue()) === "true";
 // 带入的 SQL 还没检测过，提交按钮保持禁用
 checks.workflowCommitNeedCheck = await page
   .locator(".workflow-submit-actions .btn-success")
@@ -1645,17 +1645,14 @@ checks.workflowOtherNotice = (await page.locator(".workflow-prefill").innerText(
 checks.workflowOtherTitle =
   (await page.locator(".workflow-submit-side input[type='text']").first().inputValue()) ===
   "DDL - 车辆表结构修改";
-checks.workflowOtherGroup =
-  (await page.locator(".workflow-submit-side select").nth(0).inputValue()) === "3";
-checks.workflowOtherInstanceEmpty =
-  (await page.locator(".workflow-submit-side select").nth(1).inputValue()) === "0";
-checks.workflowOtherDatabaseEmpty =
-  (await page.locator(".workflow-submit-side select").nth(2).inputValue()) === "";
+checks.workflowOtherGroup = (await submitPickers.nth(0).innerText()).includes("Test-Express");
+checks.workflowOtherInstanceEmpty = (await submitPickers.nth(1).innerText()).includes("请选择实例");
+checks.workflowOtherDatabaseEmpty = (await submitPickers.nth(2).innerText()).includes("请选择数据库");
 checks.workflowOtherSql = (
   await page.locator(".workflow-submit-editor .cm-content").innerText()
 ).includes("axle_number");
 checks.workflowOtherBackup =
-  (await page.locator(".workflow-submit-side select").nth(3).inputValue()) === "true";
+  (await page.locator(".workflow-submit-side select").first().inputValue()) === "true";
 checks.workflowOtherNeedCheck = await page
   .locator(".workflow-submit-actions .btn-success")
   .isDisabled();
@@ -1896,7 +1893,8 @@ checks.workflowSubmitPage = (await page.locator(".workflow-submit-panel").innerT
 );
 checks.workflowSubmitEditor = (await page.locator(".workflow-submit-editor .cm-content").count()) === 1;
 checks.workflowSubmitFields =
-  (await page.locator(".workflow-submit-side .form-control").count()) >= 5 &&
+  (await submitPickers.count()) === 3 &&
+  (await page.locator(".workflow-submit-side select").count()) >= 1 &&
   (await page.locator(".workflow-submit-side").innerText()).includes("仅支持10M内的SQL文件");
 checks.workflowSubmitActions =
   (await page.locator(".workflow-submit-actions .btn").count()) === 3;
@@ -1914,21 +1912,32 @@ await page.locator(".workflow-submit-side input[type='text']").nth(0).fill("提�
 checks.workflowSubmitDisabled = await page
   .locator(".workflow-submit-actions .btn-success")
   .isDisabled();
-await page.locator(".workflow-submit-side select").nth(0).selectOption("3");
+await submitPickers.nth(0).click();
+await page.waitForTimeout(200);
+await page.locator(".picker-pop .picker-item", { hasText: "Test-Express" }).first().click();
 await page.waitForTimeout(500);
 checks.workflowAuditors = (await page.locator(".workflow-auditors").innerText()).includes(
   "TEST-Leader-Express->DBA",
 );
-// SQL上线实例下拉按 dbType 分组：原生 select 用 optgroup，提交值仍是实例 id
+// SQL上线实例下拉按 dbType 分组：PickerSelect 用分组标题，提交值仍换算回实例 id
+await submitPickers.nth(1).click();
+await page.waitForTimeout(300);
 checks.workflowSubmitInstanceGroups = await page.evaluate(() => {
-  const select = document.querySelectorAll(".workflow-submit-side select")[1];
-  const labels = Array.from(select.querySelectorAll("optgroup")).map((item) => item.label);
-  const options = select.querySelectorAll("optgroup option");
+  const labels = Array.from(document.querySelectorAll(".picker-pop .picker-group-label")).map(
+    (item) => item.textContent.trim(),
+  );
+  const options = document.querySelectorAll(".picker-pop .picker-item");
   return labels.join(",") === "mysql" && options.length === 2;
 });
-await page.locator(".workflow-submit-side select").nth(1).selectOption("12");
+await page
+  .locator(".picker-pop .picker-item", { hasText: "test-express-rw" })
+  .first()
+  .click();
 await page.waitForTimeout(400);
-await page.locator(".workflow-submit-side select").nth(2).selectOption("demo_schedule");
+await submitPickers.nth(2).click();
+await page.waitForTimeout(400);
+await page.locator(".picker-pop .picker-item", { hasText: "demo_schedule" }).first().click();
+await page.waitForTimeout(300);
 await page.locator(".workflow-submit-editor .cm-content").click();
 await page.keyboard.type("alter table vehicles add column axle_number int;");
 await page.locator(".workflow-submit-actions .btn-danger").click();
@@ -2004,10 +2013,17 @@ await page.waitForSelector(".workflow-submit-page", { timeout: 6000 });
 checks.workflowDraftClearedAfterSubmit =
   (await page.locator(".workflow-submit-side input[type='text']").nth(0).inputValue()) === "";
 await page.locator(".workflow-submit-side input[type='text']").nth(0).fill("草稿保留测试");
-await page.locator(".workflow-submit-side select").nth(0).selectOption("3");
+await submitPickers.nth(0).click();
+await page.waitForTimeout(200);
+await page.locator(".picker-pop .picker-item", { hasText: "Test-Express" }).first().click();
 await page.waitForTimeout(400);
-await page.locator(".workflow-submit-side select").nth(1).selectOption("12");
-await page.locator(".workflow-submit-side select").nth(2).selectOption("demo_schedule");
+await submitPickers.nth(1).click();
+await page.waitForTimeout(200);
+await page.locator(".picker-pop .picker-item", { hasText: "test-express-rw" }).first().click();
+await page.waitForTimeout(400);
+await submitPickers.nth(2).click();
+await page.waitForTimeout(400);
+await page.locator(".picker-pop .picker-item", { hasText: "demo_schedule" }).first().click();
 await page.locator(".workflow-submit-editor .cm-content").click();
 await page.keyboard.type("alter table vehicles add column axle_number int;");
 await page.locator(".workflow-submit-actions .btn-danger").click();
@@ -2028,7 +2044,7 @@ checks.workflowDraftRestored =
   (await page.locator(".workflow-submit-editor .cm-content").innerText()).includes(
     "alter table vehicles add column axle_number int;",
   ) &&
-  (await page.locator(".workflow-submit-side select").nth(0).inputValue()) === "3";
+  (await submitPickers.nth(0).innerText()).includes("Test-Express");
 checks.workflowCheckRestored =
   (await page.locator(".workflow-check-summary").count()) === 1 &&
   (await page.locator(".workflow-sql-search").inputValue()) === "vehicles" &&
