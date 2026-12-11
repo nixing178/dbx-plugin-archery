@@ -3,6 +3,7 @@ package rpc
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"sort"
@@ -82,7 +83,12 @@ func mcpToolList(t *testing.T, service *Service, params string) []mcpToolSpec {
 // callMCPTool 调用 mcp/call；lifecycle 非空时原样作为该连接的 connect payload 下发。
 func callMCPTool(t *testing.T, service *Service, tool string, args map[string]any, lifecycle json.RawMessage) (map[string]any, *Error) {
 	t.Helper()
-	params := map[string]any{"connectionId": "conn-1", "tool": tool, "arguments": args}
+	return callMCPToolOn(t, service, "conn-1", tool, args, lifecycle)
+}
+
+func callMCPToolOn(t *testing.T, service *Service, connectionID, tool string, args map[string]any, lifecycle json.RawMessage) (map[string]any, *Error) {
+	t.Helper()
+	params := map[string]any{"connectionId": connectionID, "tool": tool, "arguments": args}
 	if len(lifecycle) > 0 {
 		var payload map[string]any
 		if err := json.Unmarshal(lifecycle, &payload); err != nil {
@@ -139,9 +145,53 @@ func connectedMCP(t *testing.T, fake *rpcFake) *Service {
 	return service
 }
 
-// TestMCPManifestDeclaresEveryToolReadOnly 锁死 manifest 与 mcp/tools 的一致性：
+// mcpToolAccess 是 manifest 与 mcp/tools 约定的工具访问等级镜像：
+// read 免审批，write 需用户授权，full 是真正改库/高风险调用。
+var mcpToolAccess = map[string]string{
+	"archery_list_instances":           "read",
+	"archery_list_databases":           "read",
+	"archery_list_tables":              "read",
+	"archery_table_schema":             "read",
+	"archery_table_dictionary":         "read",
+	"archery_run_query":                "read",
+	"archery_query_history":            "read",
+	"archery_list_workflows":           "read",
+	"archery_workflow_detail":          "read",
+	"archery_workflow_log":             "read",
+	"archery_workflow_todos":           "read",
+	"archery_workflow_query_options":   "read",
+	"archery_workflow_group_options":   "read",
+	"archery_sql_check":                "read",
+	"archery_workflow_rollback_sql":    "read",
+	"archery_workflow_submit":          "write",
+	"archery_workflow_audit":           "write",
+	"archery_workflow_execute":         "full",
+	"archery_workflow_schedule":        "write",
+	"archery_workflow_alter_run_date":  "write",
+	"archery_workflow_rollback_submit": "write",
+	"archery_list_privileges":          "read",
+	"archery_privilege_detail":         "read",
+	"archery_privilege_options":        "read",
+	"archery_privilege_instances":      "read",
+	"archery_privilege_auditors":       "read",
+	"archery_privilege_apply":          "write",
+	"archery_privilege_audit":          "write",
+}
+
+// mcpDBWriteTools 是会真正改数据库的工具：只读连接必须在 sidecar 侧拦截。
+// 权限工单只写 Archery 平台工单，沿用既有 RPC 语义，不受 read_only 拦截。
+var mcpDBWriteTools = []string{
+	"archery_workflow_submit",
+	"archery_workflow_audit",
+	"archery_workflow_execute",
+	"archery_workflow_schedule",
+	"archery_workflow_alter_run_date",
+	"archery_workflow_rollback_submit",
+}
+
+// TestMCPManifestDeclaresEveryTool 锁死 manifest 与 mcp/tools 的一致性：
 // 外部 dbx MCP server 只暴露 manifest 里显式声明过 access 的工具。
-func TestMCPManifestDeclaresEveryToolReadOnly(t *testing.T) {
+func TestMCPManifestDeclaresEveryTool(t *testing.T) {
 	raw, err := os.ReadFile("../../../manifest.json")
 	if err != nil {
 		t.Fatalf("read manifest: %v", err)
@@ -214,17 +264,23 @@ func TestMCPManifestDeclaresEveryToolReadOnly(t *testing.T) {
 	}
 
 	for name, spec := range declared.Tools {
-		if spec.Access != "read" {
-			t.Fatalf("tool %q access = %q, want read", name, spec.Access)
-		}
 		if _, ok := toolsets[spec.Toolset]; !ok {
 			t.Fatalf("tool %q toolset = %q, want one of %v", name, spec.Toolset, declared.Toolsets)
 		}
 	}
+	for name, want := range mcpToolAccess {
+		spec, ok := declared.Tools[name]
+		if !ok {
+			t.Fatalf("manifest mcp.tools is missing %q", name)
+		}
+		if spec.Access != want {
+			t.Fatalf("tool %q access = %q, want %q", name, spec.Access, want)
+		}
+	}
 }
 
-// TestMCPToolsAreReadOnlyAndSelfDescribing 校验工具清单本身：全部只读、带 schema、参数名合规。
-func TestMCPToolsAreReadOnlyAndSelfDescribing(t *testing.T) {
+// TestMCPToolsAreSelfDescribing 校验工具清单本身：access 与注解一致、带 schema、参数名合规。
+func TestMCPToolsAreSelfDescribing(t *testing.T) {
 	tools := mcpToolList(t, NewService(), `{}`)
 	names := make([]string, 0, len(tools))
 	for _, tool := range tools {
@@ -235,8 +291,16 @@ func TestMCPToolsAreReadOnlyAndSelfDescribing(t *testing.T) {
 		if strings.TrimSpace(tool.Description) == "" {
 			t.Fatalf("tool %q has no description", tool.Name)
 		}
-		if tool.Annotations["readOnlyHint"] != true {
-			t.Fatalf("tool %q annotations = %v, want readOnlyHint=true", tool.Name, tool.Annotations)
+		access, ok := mcpToolAccess[tool.Name]
+		if !ok {
+			t.Fatalf("tool %q has no expected access declaration", tool.Name)
+		}
+		wantReadOnly := access == "read"
+		if tool.Annotations["readOnlyHint"] != wantReadOnly {
+			t.Fatalf("tool %q annotations = %v, want readOnlyHint=%v", tool.Name, tool.Annotations, wantReadOnly)
+		}
+		if access == "full" && tool.Annotations["destructiveHint"] != true {
+			t.Fatalf("tool %q annotations = %v, want destructiveHint=true", tool.Name, tool.Annotations)
 		}
 		if tool.InputSchema["type"] != "object" {
 			t.Fatalf("tool %q inputSchema type = %v", tool.Name, tool.InputSchema["type"])
@@ -254,23 +318,8 @@ func TestMCPToolsAreReadOnlyAndSelfDescribing(t *testing.T) {
 			}
 		}
 	}
-
-	found := strings.Join(names, ",")
-	for _, want := range []string{
-		"archery_list_instances",
-		"archery_list_databases",
-		"archery_list_tables",
-		"archery_table_schema",
-		"archery_table_dictionary",
-		"archery_run_query",
-		"archery_query_history",
-	} {
-		if !strings.Contains(found, want) {
-			t.Fatalf("mcp/tools is missing %q (got %s)", want, found)
-		}
-	}
-	if len(tools) != 7 {
-		t.Fatalf("tool count = %d, want 7", len(tools))
+	if len(tools) != len(mcpToolAccess) {
+		t.Fatalf("tool count = %d, want %d (got %s)", len(tools), len(mcpToolAccess), strings.Join(names, ","))
 	}
 }
 
@@ -428,5 +477,163 @@ func TestMCPCallMetadataNeedsArguments(t *testing.T) {
 	_, rpcErr = callMCPTool(t, service, "archery_table_schema", map[string]any{"instanceName": "demo-mysql", "dbName": "demo_schedule"}, nil)
 	if rpcErr == nil || rpcErr.Kind != "invalid_params" {
 		t.Fatalf("table_schema error = %+v, want invalid_params", rpcErr)
+	}
+}
+
+// TestMCPArgsToWorkflowRequest 覆盖工单参数从 MCP 工具入参到 RPC Request 的翻译。
+func TestMCPArgsToWorkflowRequest(t *testing.T) {
+	got := mcpArgsToRequest(map[string]any{
+		"instanceId":   3,
+		"groupId":      5,
+		"workflowId":   42,
+		"workflowType": 2,
+		"applyId":      7,
+		"auditId":      9,
+		"privType":     2,
+		"auditStatus":  1,
+		"backup":       true,
+		"audit":        true,
+		"title":        "MCP 工单",
+		"groupName":    "DBA",
+		"instanceName": "demo-mysql",
+		"dbName":       "demo_schedule",
+		"sql":          "update t set a = 1",
+		"demandUrl":    "https://example.com",
+		"remark":       "变更原因",
+		"validDate":    "2026-12-31",
+		"status":       "workflow_manreviewing",
+		"action":       "pass",
+		"mode":         "auto",
+		"runDate":      "2026-12-12 10:00",
+		"runDateStart": "2026-12-12 10:00",
+		"runDateEnd":   "2026-12-12 11:00",
+		"dbList":       []any{"db1", "db2"},
+		"tableList":    "t1,t2",
+	})
+	cases := []struct {
+		name string
+		got  any
+		want any
+	}{
+		{"instanceId", got.InstanceID, 3},
+		{"groupId", got.GroupID, 5},
+		{"workflowId", got.WorkflowID, 42},
+		{"workflowType", got.WorkflowType, 2},
+		{"applyId", got.ApplyID, 7},
+		{"auditId", got.AuditID, 9},
+		{"privType", got.PrivType, 2},
+		{"auditStatus", got.AuditStatus, 1},
+		{"backup", got.Backup, true},
+		{"audit", got.Audit, true},
+		{"title", got.Title, "MCP 工单"},
+		{"groupName", got.GroupName, "DBA"},
+		{"instanceName", got.InstanceName, "demo-mysql"},
+		{"dbName", got.DBName, "demo_schedule"},
+		{"sql", got.SQLText, "update t set a = 1"},
+		{"demandUrl", got.DemandURL, "https://example.com"},
+		{"remark", got.Remark, "变更原因"},
+		{"validDate", got.ValidDate, "2026-12-31"},
+		{"status", got.Status, "workflow_manreviewing"},
+		{"action", got.Action, "pass"},
+		{"mode", got.Mode, "auto"},
+		{"runDate", got.RunDate, "2026-12-12 10:00"},
+		{"runDateStart", got.RunDateStart, "2026-12-12 10:00"},
+		{"runDateEnd", got.RunDateEnd, "2026-12-12 11:00"},
+		{"dbList", got.DBList, []string{"db1", "db2"}},
+		{"tableList", got.TableList, []string{"t1", "t2"}},
+	}
+	for _, tc := range cases {
+		if fmt.Sprint(tc.got) != fmt.Sprint(tc.want) {
+			t.Fatalf("%s = %v, want %v", tc.name, tc.got, tc.want)
+		}
+	}
+}
+
+// TestMCPDBWriteToolsRejectReadOnlyConnection 是 mcp/call 绕过 Handle 写守卫后的补偿闸门。
+func TestMCPDBWriteToolsRejectReadOnlyConnection(t *testing.T) {
+	fake := newRPCFake(t, rpcFakeOptions{instances: []any{map[string]any{"id": 1, "instance_name": "demo-mysql"}}})
+	service := NewService()
+	lifecycle := connectParams(t, fake, func(payload map[string]any) {
+		connection := payload["connection"].(map[string]any)
+		connection["external_config"].(map[string]any)["read_only"] = true
+	})
+	for _, tool := range mcpDBWriteTools {
+		_, rpcErr := callMCPTool(t, service, tool, map[string]any{}, lifecycle)
+		if rpcErr == nil || rpcErr.Kind != "read_only" {
+			t.Fatalf("%s on read-only connection: error = %+v, want read_only", tool, rpcErr)
+		}
+	}
+	// 只读工具不受影响。
+	payload, rpcErr := callMCPTool(t, service, "archery_list_instances", map[string]any{}, lifecycle)
+	if rpcErr != nil {
+		t.Fatalf("read tool on read-only connection: %+v", rpcErr)
+	}
+	if !strings.Contains(mcpText(t, payload), "demo-mysql") {
+		t.Fatalf("read tool returned no instances: %v", payload)
+	}
+}
+
+// TestMCPWorkflowToolsValidateRequiredArguments 确保写工具在打到 Archery 前做参数校验。
+func TestMCPWorkflowToolsValidateRequiredArguments(t *testing.T) {
+	fake := newRPCFake(t, rpcFakeOptions{instances: []any{map[string]any{"id": 1, "instance_name": "demo-mysql"}}})
+	service := connectedMCP(t, fake)
+	cases := []struct {
+		tool string
+		args map[string]any
+	}{
+		{"archery_workflow_detail", map[string]any{}},
+		{"archery_workflow_log", map[string]any{}},
+		{"archery_workflow_submit", map[string]any{"title": "MCP 工单"}},
+		{"archery_workflow_audit", map[string]any{"workflowId": 1}},
+		{"archery_workflow_schedule", map[string]any{"workflowId": 1}},
+		{"archery_workflow_alter_run_date", map[string]any{"workflowId": 1, "runDateStart": "2026-12-12 10:00"}},
+		{"archery_workflow_rollback_submit", map[string]any{"workflowId": 1}},
+		{"archery_privilege_detail", map[string]any{}},
+		{"archery_privilege_apply", map[string]any{"title": "申请"}},
+		{"archery_privilege_audit", map[string]any{"applyId": 1}},
+	}
+	for _, tc := range cases {
+		_, rpcErr := callMCPTool(t, service, tc.tool, tc.args, nil)
+		if rpcErr == nil || rpcErr.Kind != "invalid_params" {
+			t.Fatalf("%s args %v: error = %+v, want invalid_params", tc.tool, tc.args, rpcErr)
+		}
+	}
+}
+
+// TestMCPCallWorkflowSubmitMapsArguments 端到端确认 MCP 提交工具把参数写进 Archery 请求体。
+func TestMCPCallWorkflowSubmitMapsArguments(t *testing.T) {
+	fake := newWorkflowFake(t)
+	service := wfConnect(t, fake, false)
+
+	payload, rpcErr := callMCPToolOn(t, service, "conn-wf", "archery_workflow_submit", map[string]any{
+		"title":        "MCP 提交",
+		"groupId":      2,
+		"instanceId":   3,
+		"dbName":       "demo_schedule",
+		"sql":          "update t set a = 1",
+		"demandUrl":    "https://example.com",
+		"backup":       true,
+		"runDateStart": "2026-12-12 10:00",
+		"runDateEnd":   "2026-12-12 11:00",
+	}, nil)
+	if rpcErr != nil {
+		t.Fatalf("mcp/call submit: %+v", rpcErr)
+	}
+	if text := mcpText(t, payload); !strings.Contains(text, "77") {
+		t.Fatalf("submit result missing workflow id: %s", text)
+	}
+	body := fake.Body("/api/v1/workflow/")
+	workflow, ok := body["workflow"].(map[string]any)
+	if !ok {
+		t.Fatalf("submit body = %v, want workflow object", body)
+	}
+	if workflow["workflow_name"] != "MCP 提交" || fmt.Sprint(workflow["group_id"]) != "2" {
+		t.Fatalf("submit workflow = %v, want workflow_name/group_id mapped", workflow)
+	}
+	if fmt.Sprint(workflow["is_backup"]) != "true" {
+		t.Fatalf("submit workflow = %v, want backup mapped", workflow)
+	}
+	if !strings.Contains(fmt.Sprint(body["sql_content"]), "update t set a = 1") {
+		t.Fatalf("submit body sql = %v, want SQL text mapped", body["sql_content"])
 	}
 }

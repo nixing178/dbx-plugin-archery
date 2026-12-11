@@ -3,7 +3,7 @@
   "manifest_version": 1,
   "id": "io.github.nixing178.archery",
   "name": "Archery 审核查询",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "nixing178",
   "description": "在 DBX 内浏览 Archery 实例、执行 SQL 查询、提交与审核 SQL 上线工单、处理待办、查看历史与表结构。",
   "source": "https://github.com/nixing178/dbx-plugin-archery",
@@ -178,12 +178,14 @@
     {
       "type": "mcp",
       "id": "io.github.nixing178.archery.mcp",
-      "description": "只读工具：实例、库表、表结构、数据字典、SQL 查询与查询历史。",
+      "description": "元数据、只读 SQL 查询、SQL 上线工单与查询权限工单的读写工具。",
       "ai_tools": true,
       "external_tools": true,
       "toolsets": [
         { "id": "meta", "title": "元数据", "description": "实例、库、表、表结构与数据字典" },
-        { "id": "query", "title": "查询", "description": "只读 SQL 查询与查询历史" }
+        { "id": "query", "title": "查询", "description": "只读 SQL 查询与查询历史" },
+        { "id": "workflow", "title": "SQL 上线工单", "description": "工单列表、详情、检测、提交、审核、执行与回滚" },
+        { "id": "privilege", "title": "权限工单", "description": "查询权限申请、详情、审核与我的权限" }
       ],
       "tools": {
         "archery_list_instances": { "toolset": "meta", "access": "read" },
@@ -192,7 +194,28 @@
         "archery_table_schema": { "toolset": "meta", "access": "read" },
         "archery_table_dictionary": { "toolset": "meta", "access": "read" },
         "archery_run_query": { "toolset": "query", "access": "read" },
-        "archery_query_history": { "toolset": "query", "access": "read" }
+        "archery_query_history": { "toolset": "query", "access": "read" },
+        "archery_list_workflows": { "toolset": "workflow", "access": "read" },
+        "archery_workflow_detail": { "toolset": "workflow", "access": "read" },
+        "archery_workflow_log": { "toolset": "workflow", "access": "read" },
+        "archery_workflow_todos": { "toolset": "workflow", "access": "read" },
+        "archery_workflow_query_options": { "toolset": "workflow", "access": "read" },
+        "archery_workflow_group_options": { "toolset": "workflow", "access": "read" },
+        "archery_sql_check": { "toolset": "workflow", "access": "read" },
+        "archery_workflow_rollback_sql": { "toolset": "workflow", "access": "read" },
+        "archery_workflow_submit": { "toolset": "workflow", "access": "write" },
+        "archery_workflow_audit": { "toolset": "workflow", "access": "write" },
+        "archery_workflow_execute": { "toolset": "workflow", "access": "full" },
+        "archery_workflow_schedule": { "toolset": "workflow", "access": "write" },
+        "archery_workflow_alter_run_date": { "toolset": "workflow", "access": "write" },
+        "archery_workflow_rollback_submit": { "toolset": "workflow", "access": "write" },
+        "archery_list_privileges": { "toolset": "privilege", "access": "read" },
+        "archery_privilege_detail": { "toolset": "privilege", "access": "read" },
+        "archery_privilege_options": { "toolset": "privilege", "access": "read" },
+        "archery_privilege_instances": { "toolset": "privilege", "access": "read" },
+        "archery_privilege_auditors": { "toolset": "privilege", "access": "read" },
+        "archery_privilege_apply": { "toolset": "privilege", "access": "write" },
+        "archery_privilege_audit": { "toolset": "privilege", "access": "write" }
       }
     }
   ],

@@ -11,7 +11,8 @@ import (
 )
 
 // 外部 MCP（dbx-mcp）通过 mcp/tools + mcp/call 两个方法读取本插件的工具。
-// 这里只开放只读能力：SQL 上线工单的提交/审核/执行会真正改库，一律不出现在工具清单里。
+// 只读工具（元数据、查询、工单读取）免审批；工单写工具由 manifest 的 access 声明控制宿主审批，
+// 其中会真正改数据库的工具还要在 sidecar 侧拦截 read_only 连接（mcp/call 绕过 Handle 的写守卫）。
 // manifest.json 的 mcp.tools 必须与本文件的工具名逐一对应，否则宿主不会暴露给外部客户端。
 const (
 	mcpLimitDefault = 100
@@ -46,6 +47,9 @@ type mcpToolRunner func(ctx context.Context, service *Service, request Request) 
 type mcpToolEntry struct {
 	tool mcpToolDescriptor
 	run  mcpToolRunner
+	// requiresDBWrite 标记会真正改数据库的工具：mcp/call 不经过 Handle，
+	// 必须在这里补上 read_only 连接拦截，避免外部客户端绕过插件的只读模式。
+	requiresDBWrite bool
 }
 
 func mcpStringProperty(description string) map[string]any {
@@ -56,10 +60,32 @@ func mcpIntegerProperty(description string) map[string]any {
 	return map[string]any{"type": "integer", "description": description}
 }
 
-// mcpAnnotations 全部工具都是只读：宿主对 readOnlyHint=true 的调用不弹审批，
-// 非只读工具一律不开放，避免外部客户端静默改库。
+func mcpBoolProperty(description string) map[string]any {
+	return map[string]any{"type": "boolean", "description": description}
+}
+
+func mcpStringListProperty(description string) map[string]any {
+	return map[string]any{
+		"type":        "array",
+		"items":       map[string]any{"type": "string"},
+		"description": description,
+	}
+}
+
+// mcpAnnotations 用于只读工具：宿主对 readOnlyHint=true 的调用不弹审批。
 func mcpAnnotations() map[string]any {
 	return map[string]any{"readOnlyHint": true, "idempotentHint": true, "openWorldHint": false}
+}
+
+// mcpWriteAnnotations 用于写工具。宿主会以 manifest 的 access 为准覆写提示，
+// 这里如实声明副作用，避免内置 AI 助手把写工具当成免审批调用。
+func mcpWriteAnnotations(destructive bool) map[string]any {
+	return map[string]any{
+		"readOnlyHint":    false,
+		"destructiveHint": destructive,
+		"idempotentHint":  false,
+		"openWorldHint":   true,
+	}
 }
 
 // mcpToolSchema 生成 inputSchema。connectionId 由宿主绑定并回填，
@@ -167,6 +193,284 @@ func mcpCatalog() []mcpToolEntry {
 			},
 			run: runMCPQueryHistory,
 		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_list_workflows",
+				Description: "分页查询 SQL 上线工单；可按关键字、状态、实例 ID、资源组 ID 与日期筛选，audit=true 只看待我审核的工单。",
+				InputSchema: mcpToolSchema(map[string]any{
+					"search":     mcpStringProperty("工单标题或 SQL 关键字，可留空"),
+					"status":     mcpStringProperty("工单状态，如 workflow_manreviewing，可留空"),
+					"instanceId": mcpIntegerProperty("实例 ID，可用 archery_workflow_query_options 查询，可留空"),
+					"groupId":    mcpIntegerProperty("资源组 ID，可留空"),
+					"startDate":  mcpStringProperty("开始日期，可留空"),
+					"endDate":    mcpStringProperty("结束日期，可留空"),
+					"audit":      mcpBoolProperty("只返回待我审核的工单，默认 false"),
+					"limit":      mcpIntegerProperty("返回条数，默认 20，最大 200"),
+					"offset":     mcpIntegerProperty("偏移量，用于翻页"),
+				}, nil),
+				Annotations: mcpAnnotations(),
+			},
+			run: runMCPListWorkflows,
+		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_workflow_detail",
+				Description: "返回单个 SQL 上线工单的详情，包括 SQL、状态、审批与执行信息。",
+				InputSchema: mcpToolSchema(map[string]any{
+					"workflowId": mcpIntegerProperty("SQL 上线工单 ID"),
+				}, []string{"workflowId"}),
+				Annotations: mcpAnnotations(),
+			},
+			run: runMCPWorkflowDetail,
+		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_workflow_log",
+				Description: "分页返回 SQL 上线工单的操作日志。",
+				InputSchema: mcpToolSchema(map[string]any{
+					"workflowId":   mcpIntegerProperty("SQL 上线工单 ID"),
+					"workflowType": mcpIntegerProperty("工单类型，SQL 上线为 2；可留空"),
+				}, []string{"workflowId"}),
+				Annotations: mcpAnnotations(),
+			},
+			run: runMCPWorkflowLog,
+		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_workflow_todos",
+				Description: "分页查询当前账号的待我审核审批记录。",
+				InputSchema: mcpToolSchema(map[string]any{
+					"search":       mcpStringProperty("关键字，可留空"),
+					"workflowType": mcpIntegerProperty("工单类型，SQL 上线为 2；可留空"),
+					"limit":        mcpIntegerProperty("返回条数，默认 20，最大 200"),
+					"offset":       mcpIntegerProperty("偏移量，用于翻页"),
+				}, nil),
+				Annotations: mcpAnnotations(),
+			},
+			run: runMCPWorkflowTodos,
+		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_workflow_query_options",
+				Description: "返回 SQL 上线工单列表可用的实例与资源组下拉数据。",
+				InputSchema: mcpToolSchema(nil, nil),
+				Annotations: mcpAnnotations(),
+			},
+			run: runMCPWorkflowQueryOptions,
+		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_workflow_group_options",
+				Description: "返回指定资源组下支持上线的实例与 SQL 上线审批流，用于提交工单前选参数。",
+				InputSchema: mcpToolSchema(map[string]any{
+					"groupName": mcpStringProperty("资源组名称"),
+				}, []string{"groupName"}),
+				Annotations: mcpAnnotations(),
+			},
+			run: runMCPWorkflowGroupOptions,
+		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_sql_check",
+				Description: "提交前检测 SQL（Inception 口径），返回错误数、警告数与明细；不执行 SQL。",
+				InputSchema: mcpToolSchema(map[string]any{
+					"instanceId": mcpIntegerProperty("实例 ID"),
+					"dbName":     mcpStringProperty("数据库名"),
+					"sql":        mcpStringProperty("待检测的 SQL 文本"),
+				}, []string{"instanceId", "dbName", "sql"}),
+				Annotations: mcpAnnotations(),
+			},
+			run: runMCPSQLCheck,
+		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_workflow_rollback_sql",
+				Description: "返回 SQL 上线工单可用的回滚语句，不提交新工单。",
+				InputSchema: mcpToolSchema(map[string]any{
+					"workflowId": mcpIntegerProperty("SQL 上线工单 ID"),
+				}, []string{"workflowId"}),
+				Annotations: mcpAnnotations(),
+			},
+			run: runMCPWorkflowRollbackSQL,
+		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_workflow_submit",
+				Description: "提交新的 SQL 上线工单，返回工单 ID。此工具会向 Archery 写入工单，可能需要宿主审批。",
+				InputSchema: mcpToolSchema(map[string]any{
+					"title":        mcpStringProperty("工单标题，最多 50 字"),
+					"groupId":      mcpIntegerProperty("资源组 ID"),
+					"instanceId":   mcpIntegerProperty("实例 ID"),
+					"dbName":       mcpStringProperty("目标数据库名"),
+					"sql":          mcpStringProperty("待上线的 SQL 文本"),
+					"demandUrl":    mcpStringProperty("需求单链接，可留空"),
+					"backup":       mcpBoolProperty("是否备份，默认 false"),
+					"runDateStart": mcpStringProperty("允许执行时间窗起点，格式 YYYY-MM-DD HH:mm，可留空"),
+					"runDateEnd":   mcpStringProperty("允许执行时间窗终点，格式 YYYY-MM-DD HH:mm，可留空"),
+				}, []string{"title", "groupId", "instanceId", "dbName", "sql"}),
+				Annotations: mcpWriteAnnotations(false),
+			},
+			run:             runMCPWorkflowSubmit,
+			requiresDBWrite: true,
+		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_workflow_audit",
+				Description: "审核 SQL 上线工单：action=pass 通过，action=reject 驳回（驳回必须带 remark）。",
+				InputSchema: mcpToolSchema(map[string]any{
+					"workflowId": mcpIntegerProperty("SQL 上线工单 ID"),
+					"action":     mcpStringProperty("审核动作：pass 或 reject"),
+					"remark":     mcpStringProperty("审核意见；驳回时必填"),
+				}, []string{"workflowId", "action"}),
+				Annotations: mcpWriteAnnotations(false),
+			},
+			run:             runMCPWorkflowAudit,
+			requiresDBWrite: true,
+		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_workflow_execute",
+				Description: "执行 SQL 上线工单：mode=auto 平台执行，mode=manual 确认线下已执行。高风险调用，通常需要人工确认。",
+				InputSchema: mcpToolSchema(map[string]any{
+					"workflowId": mcpIntegerProperty("SQL 上线工单 ID"),
+					"mode":       mcpStringProperty("执行方式：auto 或 manual"),
+				}, []string{"workflowId", "mode"}),
+				Annotations: mcpWriteAnnotations(true),
+			},
+			run:             runMCPWorkflowExecute,
+			requiresDBWrite: true,
+		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_workflow_schedule",
+				Description: "为 SQL 上线工单设置定时执行时间。",
+				InputSchema: mcpToolSchema(map[string]any{
+					"workflowId": mcpIntegerProperty("SQL 上线工单 ID"),
+					"runDate":    mcpStringProperty("执行时间，格式 YYYY-MM-DD HH:mm"),
+				}, []string{"workflowId", "runDate"}),
+				Annotations: mcpWriteAnnotations(false),
+			},
+			run:             runMCPWorkflowSchedule,
+			requiresDBWrite: true,
+		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_workflow_alter_run_date",
+				Description: "修改 SQL 上线工单的可执行时间窗；两端同时留空表示清空为无限制。",
+				InputSchema: mcpToolSchema(map[string]any{
+					"workflowId":   mcpIntegerProperty("SQL 上线工单 ID"),
+					"runDateStart": mcpStringProperty("时间窗起点，格式 YYYY-MM-DD HH:mm；与终点同时留空表示清空"),
+					"runDateEnd":   mcpStringProperty("时间窗终点，格式 YYYY-MM-DD HH:mm；与起点同时留空表示清空"),
+				}, []string{"workflowId"}),
+				Annotations: mcpWriteAnnotations(false),
+			},
+			run:             runMCPWorkflowAlterRunDate,
+			requiresDBWrite: true,
+		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_workflow_rollback_submit",
+				Description: "用原工单的回滚语句新建一个 SQL 上线工单，返回新工单 ID。",
+				InputSchema: mcpToolSchema(map[string]any{
+					"workflowId": mcpIntegerProperty("原 SQL 上线工单 ID"),
+					"title":      mcpStringProperty("回滚工单标题，最多 100 字"),
+					"groupId":    mcpIntegerProperty("资源组 ID"),
+					"instanceId": mcpIntegerProperty("实例 ID"),
+					"dbName":     mcpStringProperty("目标数据库名"),
+				}, []string{"workflowId", "title", "groupId", "instanceId", "dbName"}),
+				Annotations: mcpWriteAnnotations(false),
+			},
+			run:             runMCPWorkflowRollbackSubmit,
+			requiresDBWrite: true,
+		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_list_privileges",
+				Description: "分页查询查询权限申请工单；mine=true 时改为查询当前账号已获得的权限清单。",
+				InputSchema: mcpToolSchema(map[string]any{
+					"search": mcpStringProperty("关键字，可留空"),
+					"mine":   mcpBoolProperty("查我的权限清单而非申请列表，默认 false"),
+					"limit":  mcpIntegerProperty("返回条数，默认 20，最大 200"),
+					"offset": mcpIntegerProperty("偏移量，用于翻页"),
+				}, nil),
+				Annotations: mcpAnnotations(),
+			},
+			run: runMCPListPrivileges,
+		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_privilege_detail",
+				Description: "返回单个查询权限申请工单的详情。",
+				InputSchema: mcpToolSchema(map[string]any{
+					"applyId": mcpIntegerProperty("权限申请工单 ID"),
+				}, []string{"applyId"}),
+				Annotations: mcpAnnotations(),
+			},
+			run: runMCPPrivilegeDetail,
+		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_privilege_options",
+				Description: "返回查询权限申请可选的资源组。",
+				InputSchema: mcpToolSchema(nil, nil),
+				Annotations: mcpAnnotations(),
+			},
+			run: runMCPPrivilegeOptions,
+		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_privilege_instances",
+				Description: "返回指定资源组下可申请查询权限的实例。",
+				InputSchema: mcpToolSchema(map[string]any{
+					"groupName": mcpStringProperty("资源组名称"),
+				}, []string{"groupName"}),
+				Annotations: mcpAnnotations(),
+			},
+			run: runMCPPrivilegeInstances,
+		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_privilege_auditors",
+				Description: "返回指定资源组的查询权限审批流。",
+				InputSchema: mcpToolSchema(map[string]any{
+					"groupName": mcpStringProperty("资源组名称"),
+				}, []string{"groupName"}),
+				Annotations: mcpAnnotations(),
+			},
+			run: runMCPPrivilegeAuditors,
+		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_privilege_apply",
+				Description: "提交查询权限申请工单；只写 Archery 平台工单，不修改数据库。privType=1 库级需 dbList，privType=2 表级需 dbName 与 tableList。",
+				InputSchema: mcpToolSchema(map[string]any{
+					"title":        mcpStringProperty("申请标题"),
+					"groupName":    mcpStringProperty("资源组名称"),
+					"instanceName": mcpStringProperty("实例名称"),
+					"privType":     mcpIntegerProperty("权限类型：1 库级，2 表级"),
+					"dbName":       mcpStringProperty("数据库名；表级权限必填"),
+					"dbList":       mcpStringListProperty("数据库列表；库级权限必填"),
+					"tableList":    mcpStringListProperty("数据表列表；表级权限必填"),
+					"validDate":    mcpStringProperty("权限有效期"),
+					"limitNum":     mcpIntegerProperty("查询行数上限，必须为正数"),
+				}, []string{"title", "groupName", "instanceName", "privType", "validDate", "limitNum"}),
+				Annotations: mcpWriteAnnotations(false),
+			},
+			run: runMCPPrivilegeApply,
+		},
+		{
+			tool: mcpToolDescriptor{
+				Name:        "archery_privilege_audit",
+				Description: "审核查询权限申请：auditStatus=1 通过，auditStatus=2 终止。",
+				InputSchema: mcpToolSchema(map[string]any{
+					"applyId":     mcpIntegerProperty("权限申请工单 ID"),
+					"auditStatus": mcpIntegerProperty("审核结果：1 通过，2 终止"),
+					"auditRemark": mcpStringProperty("审核意见，可留空"),
+				}, []string{"applyId", "auditStatus"}),
+				Annotations: mcpWriteAnnotations(false),
+			},
+			run: runMCPPrivilegeAudit,
+		},
 	}
 }
 
@@ -218,6 +522,16 @@ func (s *Service) mcpCall(ctx context.Context, raw json.RawMessage) (any, *Error
 	request, requestErr := s.mcpRequest(ctx, call.ConnectionID, arguments, call.Lifecycle)
 	if requestErr != nil {
 		return nil, requestErr
+	}
+	// 必须补在 mcpRequest 之后：连接可能刚由 lifecycle 自建。
+	if entry.requiresDBWrite {
+		client, sessionErr := s.session(request.ConnectionID)
+		if sessionErr != nil {
+			return nil, sessionErr
+		}
+		if client.ReadOnly() {
+			return nil, &Error{Code: -32000, Kind: "read_only", Message: "read_only: 当前连接处于只读模式，已阻止外部 MCP 写操作"}
+		}
 	}
 
 	text, runErr := entry.run(ctx, s, request)
@@ -282,17 +596,45 @@ func (s *Service) hasSession(connectionID string) bool {
 }
 
 func mcpArgsToRequest(arguments map[string]any) Request {
+	sql := argString(arguments, "sql")
 	return Request{
 		ConnectionID: argString(arguments, "connectionId"),
 		InstanceName: argString(arguments, "instanceName"),
+		InstanceID:   argInt(arguments, "instanceId"),
 		DBName:       argString(arguments, "dbName"),
 		DBType:       argString(arguments, "dbType"),
 		TBName:       argString(arguments, "tbName"),
-		SQLContent:   argString(arguments, "sql"),
+		SQLContent:   sql,
+		SQLText:      sql,
 		LimitNum:     argInt(arguments, "limitNum"),
 		Search:       argString(arguments, "search"),
 		Limit:        argInt(arguments, "limit"),
 		Offset:       argInt(arguments, "offset"),
+		StartDate:    argString(arguments, "startDate"),
+		EndDate:      argString(arguments, "endDate"),
+		ApplyID:      int64(argInt(arguments, "applyId")),
+		AuditID:      int64(argInt(arguments, "auditId")),
+		WorkflowID:   int64(argInt(arguments, "workflowId")),
+		WorkflowType: argInt(arguments, "workflowType"),
+		Title:        argString(arguments, "title"),
+		GroupName:    argString(arguments, "groupName"),
+		PrivType:     argInt(arguments, "privType"),
+		DBList:       argStringList(arguments, "dbList"),
+		TableList:    argStringList(arguments, "tableList"),
+		ValidDate:    argString(arguments, "validDate"),
+		Status:       argString(arguments, "status"),
+		GroupID:      argInt(arguments, "groupId"),
+		AuditStatus:  argInt(arguments, "auditStatus"),
+		Audit:        argBool(arguments, "audit") || argBool(arguments, "mine"),
+		Action:       argString(arguments, "action"),
+		Mode:         argString(arguments, "mode"),
+		RunDate:      argString(arguments, "runDate"),
+		RunDateStart: argString(arguments, "runDateStart"),
+		RunDateEnd:   argString(arguments, "runDateEnd"),
+		Backup:       argBool(arguments, "backup"),
+		DemandURL:    argString(arguments, "demandUrl"),
+		AuditRemark:  argString(arguments, "auditRemark"),
+		Remark:       argString(arguments, "remark"),
 	}
 }
 
@@ -327,6 +669,59 @@ func argInt(arguments map[string]any, key string) int {
 		}
 	}
 	return 0
+}
+
+func argBool(arguments map[string]any, key string) bool {
+	value, ok := arguments[key]
+	if !ok {
+		return false
+	}
+	switch typed := value.(type) {
+	case bool:
+		return typed
+	case float64:
+		return typed != 0
+	case json.Number:
+		parsed, err := strconv.ParseFloat(string(typed), 64)
+		return err == nil && parsed != 0
+	case string:
+		parsed, err := strconv.ParseBool(strings.TrimSpace(typed))
+		return err == nil && parsed
+	}
+	return false
+}
+
+// argStringList 兼容 JSON 数组与逗号分隔字符串，避免模型把列表传成其中一种时静默丢失。
+func argStringList(arguments map[string]any, key string) []string {
+	value, ok := arguments[key]
+	if !ok {
+		return nil
+	}
+	switch typed := value.(type) {
+	case []string:
+		return cleanMCPStrings(typed)
+	case []any:
+		values := make([]string, 0, len(typed))
+		for _, item := range typed {
+			if text, ok := item.(string); ok {
+				values = append(values, text)
+			}
+		}
+		return cleanMCPStrings(values)
+	case string:
+		return cleanMCPStrings(strings.Split(typed, ","))
+	}
+	return nil
+}
+
+func cleanMCPStrings(values []string) []string {
+	cleaned := make([]string, 0, len(values))
+	for _, value := range values {
+		if text := strings.TrimSpace(value); text != "" {
+			cleaned = append(cleaned, text)
+		}
+	}
+	return cleaned
 }
 
 // ---- 工具实现：全部复用既有 RPC 方法，不重写业务逻辑 ----
@@ -435,6 +830,191 @@ func runMCPQueryHistory(ctx context.Context, service *Service, request Request) 
 		return "", rpcErr
 	}
 	return mcpJSONText(mcpResultField(result, "page"))
+}
+
+func runMCPListWorkflows(ctx context.Context, service *Service, request Request) (string, *Error) {
+	result, rpcErr := service.sqlWorkflows(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(mcpResultField(result, "page"))
+}
+
+func runMCPWorkflowDetail(ctx context.Context, service *Service, request Request) (string, *Error) {
+	result, rpcErr := service.sqlWorkflowDetail(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(mcpResultField(result, "detail"))
+}
+
+func runMCPWorkflowLog(ctx context.Context, service *Service, request Request) (string, *Error) {
+	result, rpcErr := service.workflowLog(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(mcpResultField(result, "page"))
+}
+
+func runMCPWorkflowTodos(ctx context.Context, service *Service, request Request) (string, *Error) {
+	result, rpcErr := service.workflowTodos(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(mcpResultField(result, "page"))
+}
+
+func runMCPWorkflowQueryOptions(ctx context.Context, service *Service, request Request) (string, *Error) {
+	result, rpcErr := service.sqlWorkflowOptions(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(result)
+}
+
+func runMCPWorkflowGroupOptions(ctx context.Context, service *Service, request Request) (string, *Error) {
+	if strings.TrimSpace(request.GroupName) == "" {
+		return "", invalidParams("groupName is required")
+	}
+	targets, rpcErr := service.sqlWorkflowTargets(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	auditors, rpcErr := service.sqlWorkflowAuditors(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(map[string]any{
+		"instances":       mcpResultField(targets, "instances"),
+		"auditors":        mcpResultField(auditors, "auditors"),
+		"auditorsDisplay": mcpResultField(auditors, "auditorsDisplay"),
+	})
+}
+
+func runMCPSQLCheck(ctx context.Context, service *Service, request Request) (string, *Error) {
+	result, rpcErr := service.sqlWorkflowCheck(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(result)
+}
+
+func runMCPWorkflowRollbackSQL(ctx context.Context, service *Service, request Request) (string, *Error) {
+	result, rpcErr := service.sqlWorkflowRollback(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(result)
+}
+
+func runMCPWorkflowSubmit(ctx context.Context, service *Service, request Request) (string, *Error) {
+	result, rpcErr := service.sqlWorkflowSubmit(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(result)
+}
+
+func runMCPWorkflowAudit(ctx context.Context, service *Service, request Request) (string, *Error) {
+	result, rpcErr := service.sqlWorkflowAudit(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(result)
+}
+
+func runMCPWorkflowExecute(ctx context.Context, service *Service, request Request) (string, *Error) {
+	result, rpcErr := service.sqlWorkflowExecute(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(result)
+}
+
+func runMCPWorkflowSchedule(ctx context.Context, service *Service, request Request) (string, *Error) {
+	result, rpcErr := service.sqlWorkflowSchedule(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(result)
+}
+
+func runMCPWorkflowAlterRunDate(ctx context.Context, service *Service, request Request) (string, *Error) {
+	result, rpcErr := service.sqlWorkflowAlterRunDate(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(result)
+}
+
+func runMCPWorkflowRollbackSubmit(ctx context.Context, service *Service, request Request) (string, *Error) {
+	result, rpcErr := service.sqlWorkflowRollbackSubmit(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(result)
+}
+
+func runMCPListPrivileges(ctx context.Context, service *Service, request Request) (string, *Error) {
+	var result any
+	var rpcErr *Error
+	if request.Audit {
+		result, rpcErr = service.myPrivileges(ctx, request)
+	} else {
+		result, rpcErr = service.privileges(ctx, request)
+	}
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(mcpResultField(result, "page"))
+}
+
+func runMCPPrivilegeDetail(ctx context.Context, service *Service, request Request) (string, *Error) {
+	result, rpcErr := service.privilegeDetail(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(mcpResultField(result, "detail"))
+}
+
+func runMCPPrivilegeOptions(ctx context.Context, service *Service, request Request) (string, *Error) {
+	result, rpcErr := service.privilegeOptions(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(result)
+}
+
+func runMCPPrivilegeInstances(ctx context.Context, service *Service, request Request) (string, *Error) {
+	result, rpcErr := service.privilegeInstances(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(mcpResultField(result, "instances"))
+}
+
+func runMCPPrivilegeAuditors(ctx context.Context, service *Service, request Request) (string, *Error) {
+	result, rpcErr := service.privilegeAuditors(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(result)
+}
+
+func runMCPPrivilegeApply(ctx context.Context, service *Service, request Request) (string, *Error) {
+	result, rpcErr := service.privilegeApply(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(result)
+}
+
+func runMCPPrivilegeAudit(ctx context.Context, service *Service, request Request) (string, *Error) {
+	result, rpcErr := service.privilegeAudit(ctx, request)
+	if rpcErr != nil {
+		return "", rpcErr
+	}
+	return mcpJSONText(result)
 }
 
 func mcpResultField(result any, key string) any {
