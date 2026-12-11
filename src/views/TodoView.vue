@@ -7,10 +7,14 @@ import { writeClipboard } from "../lib/clipboard";
 import {
   clearOpenState,
   readOpenState,
+  readTodoFilterState,
   writeOpenState,
+  writeTodoFilterState,
 } from "../lib/page-state";
 import { buildShareTooltip, buildTodoShareUrl } from "../lib/share";
 import {
+  buildTodoQuery,
+  defaultTodoFilter,
   normalizeTodo,
   todoRowRange,
   todoStatusMeta,
@@ -18,6 +22,7 @@ import {
   todoToSqlWorkflowRow,
   todoTypeLabelKey,
   todoTypeOptions,
+  type TodoFilterState,
 } from "../lib/todo";
 import type { PrivilegeApplyRow, SqlWorkflowRow, WorkflowTodoRow } from "../types";
 import NavIcon from "../components/NavIcon.vue";
@@ -37,12 +42,17 @@ const emit = defineEmits<{
 /** 与 Archery workflow.html 的 bootstrap-table 一致，每页 20 条。 */
 const PAGE_SIZE = 20;
 
+const savedFilter = readTodoFilterState(getConnectionId()) ?? defaultTodoFilter;
 const rows = ref<WorkflowTodoRow[]>([]);
 const total = ref(0);
-const page = ref(1);
+const page = ref(savedFilter.page);
 /** 0=全部，1=查询权限，2=SQL 上线，3=数据归档（Archery workflow_type）。 */
-const workflowType = ref(0);
-const keyword = ref("");
+const workflowType = ref(savedFilter.workflowType);
+const keyword = ref(savedFilter.keyword);
+const applicant = ref(savedFilter.applicant);
+const auditId = ref(savedFilter.auditId);
+const createdFrom = ref(savedFilter.createdFrom);
+const createdTo = ref(savedFilter.createdTo);
 const dense = ref(false);
 const loading = ref(false);
 const error = ref("");
@@ -68,24 +78,49 @@ watch([sqlDetail, privilegeDetail], ([sql, privilege]) => {
   }
 });
 
+function currentFilter(): TodoFilterState {
+  return {
+    workflowType: workflowType.value,
+    keyword: keyword.value,
+    applicant: applicant.value,
+    auditId: auditId.value,
+    createdFrom: createdFrom.value,
+    createdTo: createdTo.value,
+    page: page.value,
+  };
+}
+
+watch(
+  [workflowType, keyword, applicant, auditId, createdFrom, createdTo, page],
+  () => writeTodoFilterState(getConnectionId(), currentFilter()),
+  { flush: "sync" },
+);
+
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)));
 const range = computed(() => todoRowRange(page.value, PAGE_SIZE, total.value));
+const hasFilters = computed(
+  () =>
+    workflowType.value !== 0 ||
+    Boolean(
+      keyword.value.trim() ||
+        applicant.value.trim() ||
+        auditId.value.trim() ||
+        createdFrom.value ||
+        createdTo.value,
+    ),
+);
 
 async function load(): Promise<void> {
   loading.value = true;
   error.value = "";
   try {
-    const result = await archeryApi.workflowTodos({
-      limit: PAGE_SIZE,
-      offset: (page.value - 1) * PAGE_SIZE,
-      search: keyword.value.trim(),
-      workflowType: workflowType.value,
-    });
+    const result = await archeryApi.workflowTodos(buildTodoQuery(currentFilter(), PAGE_SIZE));
     rows.value = (result.rows ?? []).map((row) =>
       normalizeTodo(row as unknown as Record<string, unknown>),
     );
     total.value = result.total ?? 0;
-    emit("total", total.value);
+    // 筛选后的 total 只描述当前筛选结果，不能改写顶栏铃铛的全量待办数。
+    if (!hasFilters.value) emit("total", total.value);
     // 审核完当前页最后一条后总数会缩小，页码越界时退回最后一页再拉一次。
     const lastPage = Math.max(1, Math.ceil(total.value / PAGE_SIZE));
     if (page.value > lastPage) {
@@ -110,6 +145,24 @@ function changeFilter(): void {
 function onSearch(): void {
   if (debounce) clearTimeout(debounce);
   debounce = setTimeout(changeFilter, 300);
+}
+
+/** 放大镜按钮：取消未到点的防抖，立即按当前条件回到第一页查询。 */
+function applySearch(): void {
+  if (debounce) clearTimeout(debounce);
+  changeFilter();
+}
+
+function resetFilters(): void {
+  if (debounce) clearTimeout(debounce);
+  workflowType.value = defaultTodoFilter.workflowType;
+  keyword.value = defaultTodoFilter.keyword;
+  applicant.value = defaultTodoFilter.applicant;
+  auditId.value = defaultTodoFilter.auditId;
+  createdFrom.value = defaultTodoFilter.createdFrom;
+  createdTo.value = defaultTodoFilter.createdTo;
+  page.value = defaultTodoFilter.page;
+  void load();
 }
 
 function go(delta: number): void {
@@ -193,7 +246,7 @@ onMounted(load);
     <h2 class="page-title todo-title">{{ t("todo.title") }}</h2>
 
     <section class="panel card-fill">
-      <div class="panel-heading privilege-toolbar workflow-toolbar">
+      <div class="panel-heading privilege-toolbar workflow-toolbar todo-filter-row todo-toolbar">
         <select
           v-model.number="workflowType"
           class="form-control form-control-sm workflow-filter todo-type-filter"
@@ -205,16 +258,60 @@ onMounted(load);
           </option>
         </select>
 
+        <input
+          v-model="applicant"
+          class="form-control form-control-sm todo-filter-input"
+          type="search"
+          :aria-label="t('todo.applicantPlaceholder')"
+          :placeholder="t('todo.applicantPlaceholder')"
+          @input="onSearch"
+        />
+        <input
+          v-model="auditId"
+          class="form-control form-control-sm todo-filter-input"
+          type="search"
+          inputmode="numeric"
+          :aria-label="t('todo.auditIdPlaceholder')"
+          :placeholder="t('todo.auditIdPlaceholder')"
+          @input="onSearch"
+        />
+        <input
+          v-model="createdFrom"
+          class="form-control form-control-sm todo-filter-date"
+          type="date"
+          :aria-label="t('todo.createdFrom')"
+          @change="changeFilter"
+        />
+        <span class="subtle">~</span>
+        <input
+          v-model="createdTo"
+          class="form-control form-control-sm todo-filter-date"
+          type="date"
+          :aria-label="t('todo.createdTo')"
+          @change="changeFilter"
+        />
+
         <span class="workflow-toolbar-end">
           <input
             v-model="keyword"
-            class="form-control form-control-sm privilege-search"
+            class="form-control form-control-sm privilege-search todo-keyword"
             type="search"
             :placeholder="t('todo.searchPlaceholder')"
             @input="onSearch"
           />
-          <button class="tool-btn" :title="t('app.refresh')" @click="load">
-            <NavIcon name="refresh" :size="14" />
+          <button
+            class="tool-btn todo-search-btn"
+            :title="t('todo.search')"
+            @click="applySearch"
+          >
+            <NavIcon name="search" :size="14" />
+          </button>
+          <button
+            class="tool-btn todo-reset-btn"
+            :title="t('todo.resetFilters')"
+            @click="resetFilters"
+          >
+            <NavIcon name="reset" :size="14" />
           </button>
           <button
             class="tool-btn"
@@ -233,7 +330,9 @@ onMounted(load);
           <span class="spinner"></span>
           <span>{{ t("app.loading") }}</span>
         </div>
-        <div v-else-if="rows.length === 0" class="empty">{{ t("todo.empty") }}</div>
+        <div v-else-if="rows.length === 0" class="empty">
+          {{ t(hasFilters ? "todo.emptyFiltered" : "todo.empty") }}
+        </div>
 
         <template v-else>
           <div class="grid-wrap">

@@ -478,6 +478,10 @@ export const archeryApi = {
     search?: string;
     /** 0 全部 / 1 查询权限 / 2 SQL 上线 / 3 数据归档。 */
     workflowType?: number;
+    auditId?: number;
+    applicant?: string;
+    createdFrom?: string;
+    createdTo?: string;
   }): Promise<WorkflowTodoPage> {
     const result = await invoke<{ page: WorkflowTodoPage }>(
       "archery/workflowTodos",

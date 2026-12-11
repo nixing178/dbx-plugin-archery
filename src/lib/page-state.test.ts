@@ -7,12 +7,14 @@ import {
   clearSqlDraft,
   clearOpenState,
   clearSubmitPageState,
+  clearTodoFilterState,
   openStateWatchOptions,
   readAuditDetailState,
   readOpenState,
   readDictState,
   readSqlUiState,
   readSubmitPageState,
+  readTodoFilterState,
   resetPageState,
   submitSessionKey,
   writeAuditDetailState,
@@ -20,11 +22,13 @@ import {
   writeOpenState,
   writeSqlDraft,
   writeSubmitPageState,
+  writeTodoFilterState,
   type AuditDetailState,
   type DictPageState,
   type OpenState,
   type SqlDraftState,
   type SubmitPageState,
+  type TodoFilterState,
 } from "./page-state";
 
 const dictState: DictPageState = {
@@ -83,6 +87,16 @@ const submitState: SubmitPageState = {
     runDateStart: "",
     runDateEnd: "",
   },
+};
+
+const todoFilterState: TodoFilterState = {
+  workflowType: 2,
+  keyword: "车辆",
+  applicant: "廖思源",
+  auditId: "118",
+  createdFrom: "2026-11-01",
+  createdTo: "2026-11-05",
+  page: 3,
 };
 
 const detailState: AuditDetailState = {
@@ -297,6 +311,31 @@ describe("pageState", () => {
     expect(readOpenState("c1", "privileges")).toBeNull();
     resetPageState("c1", "todo");
     expect(readOpenState("c1", "todoDetail")).toBeNull();
+  });
+
+  it("待办筛选状态按连接隔离，切页保留、重复点铃铛清空", () => {
+    writeTodoFilterState("c1", todoFilterState);
+    writeTodoFilterState("c2", { ...todoFilterState, keyword: "" });
+
+    expect(readTodoFilterState("c1")).toEqual(todoFilterState);
+    expect(readTodoFilterState("c2")?.keyword).toBe("");
+
+    const copy = readTodoFilterState("c1");
+    if (!copy) throw new Error("todo filter state missing");
+    copy.keyword = "改过";
+    expect(readTodoFilterState("c1")?.keyword).toBe("车辆");
+
+    resetPageState("c1", "query");
+    expect(readTodoFilterState("c1")).toEqual(todoFilterState);
+
+    writeOpenState("c1", "todoDetail", { kind: "sql", row: detailState.row });
+    resetPageState("c1", "todo");
+    expect(readTodoFilterState("c1")).toBeNull();
+    expect(readOpenState("c1", "todoDetail")).toBeNull();
+    expect(readTodoFilterState("c2")).not.toBeNull();
+
+    clearTodoFilterState("c2");
+    expect(readTodoFilterState("c2")).toBeNull();
   });
 
   it("对照组：默认 pre flush 在组件同步卸载时丢失写入", async () => {

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildTodoQuery,
+  defaultTodoFilter,
   normalizeTodo,
   todoRowRange,
   todoStatusMeta,
@@ -140,5 +142,46 @@ describe("todoToPrivilegeRow", () => {
     expect(row.userDisplay).toBe("廖思源");
     expect(row.groupName).toBe("Test-Express");
     expect(row.createTime).toBe("2026-11-05 10:13:08");
+  });
+});
+
+describe("buildTodoQuery", () => {
+  it("maps every filter field and computes the page offset", () => {
+    expect(
+      buildTodoQuery(
+        {
+          workflowType: 2,
+          keyword: "  车辆  ",
+          applicant: " 廖 ",
+          auditId: "118",
+          createdFrom: "2026-11-01",
+          createdTo: "2026-11-05",
+          page: 3,
+        },
+        20,
+      ),
+    ).toEqual({
+      limit: 20,
+      offset: 40,
+      search: "车辆",
+      workflowType: 2,
+      applicant: "廖",
+      auditId: 118,
+      createdFrom: "2026-11-01",
+      createdTo: "2026-11-05",
+    });
+  });
+
+  it("keeps blank filters out of the query", () => {
+    expect(buildTodoQuery(defaultTodoFilter, 20)).toEqual({
+      limit: 20,
+      offset: 0,
+      search: "",
+      workflowType: 0,
+      applicant: "",
+      auditId: 0,
+      createdFrom: "",
+      createdTo: "",
+    });
   });
 });

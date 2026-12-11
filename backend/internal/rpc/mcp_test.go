@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -636,4 +637,44 @@ func TestMCPCallWorkflowSubmitMapsArguments(t *testing.T) {
 	if !strings.Contains(fmt.Sprint(body["sql_content"]), "update t set a = 1") {
 		t.Fatalf("submit body sql = %v, want SQL text mapped", body["sql_content"])
 	}
+}
+
+func TestMCPWorkflowTodoFilterArgsAndSchema(t *testing.T) {
+	got := mcpArgsToRequest(map[string]any{
+		"applicant":   "廖思源",
+		"createdFrom": "2026-11-01",
+		"createdTo":   "2026-11-05",
+	})
+	value := reflect.ValueOf(got)
+	cases := map[string]string{
+		"Applicant":   "廖思源",
+		"CreatedFrom": "2026-11-01",
+		"CreatedTo":   "2026-11-05",
+	}
+	for name, want := range cases {
+		field := value.FieldByName(name)
+		if !field.IsValid() {
+			t.Fatalf("Request.%s is missing", name)
+		}
+		if field.Kind() != reflect.String || field.String() != want {
+			t.Fatalf("Request.%s = %v, want %q", name, field.Interface(), want)
+		}
+	}
+
+	for _, entry := range mcpCatalog() {
+		if entry.tool.Name != "archery_workflow_todos" {
+			continue
+		}
+		properties, ok := entry.tool.InputSchema["properties"].(map[string]any)
+		if !ok {
+			t.Fatal("archery_workflow_todos has no properties")
+		}
+		for _, name := range []string{"applicant", "createdFrom", "createdTo"} {
+			if _, ok := properties[name]; !ok {
+				t.Fatalf("archery_workflow_todos schema missing %q", name)
+			}
+		}
+		return
+	}
+	t.Fatal("archery_workflow_todos missing from MCP catalog")
 }

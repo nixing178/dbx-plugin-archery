@@ -50,6 +50,54 @@ export const todoTypeOptions: Array<{ value: number; labelKey: string }> = [
   { value: 3, labelKey: "todo.typeArchive" },
 ];
 
+/** 待办列表的可回显查询条件；auditId 用字符串保留用户正在输入的中间态。 */
+export interface TodoFilterState {
+  workflowType: number;
+  keyword: string;
+  applicant: string;
+  auditId: string;
+  createdFrom: string;
+  createdTo: string;
+  page: number;
+}
+
+export const defaultTodoFilter: TodoFilterState = {
+  workflowType: 0,
+  keyword: "",
+  applicant: "",
+  auditId: "",
+  createdFrom: "",
+  createdTo: "",
+  page: 1,
+};
+
+/** 把筛选状态翻成 RPC 参数；页码在 UI 侧换算成 offset。 */
+export function buildTodoQuery(
+  filter: TodoFilterState,
+  pageSize: number,
+): {
+  limit: number;
+  offset: number;
+  search: string;
+  workflowType: number;
+  applicant: string;
+  auditId: number;
+  createdFrom: string;
+  createdTo: string;
+} {
+  const parsedAuditID = Number.parseInt(filter.auditId.trim(), 10);
+  return {
+    limit: pageSize,
+    offset: Math.max(0, filter.page - 1) * pageSize,
+    search: filter.keyword.trim(),
+    workflowType: filter.workflowType,
+    applicant: filter.applicant.trim(),
+    auditId: Number.isFinite(parsedAuditID) && parsedAuditID > 0 ? parsedAuditID : 0,
+    createdFrom: filter.createdFrom.trim(),
+    createdTo: filter.createdTo.trim(),
+  };
+}
+
 function toText(value: unknown): string {
   if (typeof value === "string") return value;
   if (value === null || value === undefined) return "";

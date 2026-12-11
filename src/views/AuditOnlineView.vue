@@ -249,6 +249,24 @@ function onSearch(): void {
   debounce = setTimeout(changeFilter, 300);
 }
 
+/** 放大镜按钮：取消未到点的防抖，立即按当前条件回到第一页查询。 */
+function applySearch(): void {
+  if (debounce) clearTimeout(debounce);
+  changeFilter();
+}
+
+function resetFilters(): void {
+  if (debounce) clearTimeout(debounce);
+  keyword.value = "";
+  status.value = "";
+  instanceId.value = 0;
+  groupId.value = 0;
+  startDate.value = defaultRange.start;
+  endDate.value = defaultRange.end;
+  scope.value = "all";
+  changeFilter();
+}
+
 function switchScope(next: "all" | "audit"): void {
   if (scope.value === next) return;
   scope.value = next;
@@ -437,8 +455,19 @@ onMounted(() => {
           />
         </label>
 
-        <button class="tool-btn workflow-refresh" :title="t('app.refresh')" @click="load">
-          <NavIcon name="refresh" :size="14" />
+        <button
+          class="tool-btn workflow-search-btn"
+          :title="t('app.search')"
+          @click="applySearch"
+        >
+          <NavIcon name="search" :size="14" />
+        </button>
+        <button
+          class="tool-btn workflow-reset-btn"
+          :title="t('app.reset')"
+          @click="resetFilters"
+        >
+          <NavIcon name="reset" :size="14" />
         </button>
 
         <button

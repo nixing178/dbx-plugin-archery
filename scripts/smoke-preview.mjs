@@ -215,7 +215,109 @@ checks.todoRecords = (await page.locator(".pager").innerText()).includes(
   "显示第 1 到第 2 条记录，总共 2 条记录",
 );
 checks.todoTypeOptions = (await page.locator(".todo-type-filter option").count()) === 4;
+checks.todoFilterRow = (await page.locator(".todo-filter-row").count()) === 1;
+checks.todoSearchButtonBeforeReset = await page.evaluate(() => {
+  const toolbar = document.querySelector(".todo-filter-row");
+  const search = toolbar?.querySelector(".todo-search-btn");
+  const reset = toolbar?.querySelector(".todo-reset-btn");
+  if (!search || !reset) return false;
+  const searchBox = search.getBoundingClientRect();
+  const resetBox = reset.getBoundingClientRect();
+  return (
+    searchBox.right <= resetBox.left + 1 &&
+    resetBox.left - searchBox.right <= 12 &&
+    Math.abs(searchBox.top - resetBox.top) <= 2
+  );
+});
+checks.todoResetButtonReplacesRefresh = await page.evaluate(() => {
+  const toolbar = document.querySelector(".todo-filter-row");
+  const reset = toolbar?.querySelector(".todo-reset-btn");
+  if (!reset || !reset.querySelector('[data-icon="reset"]')) return false;
+  return (
+    !toolbar.querySelector('[data-icon="refresh"]') &&
+    !Array.from(toolbar.querySelectorAll("button")).some((el) =>
+      (el.textContent || "").includes("重置条件"),
+    )
+  );
+});
+const todoFilterLayout = () =>
+  page.evaluate(() => {
+    const scope = document.querySelector(".todo-title")?.parentElement;
+    const toolbar = scope?.querySelector(".todo-filter-row");
+    const controls = Array.from(toolbar?.querySelectorAll("input, select, button") ?? []);
+    if (controls.length < 9) return { count: controls.length, rowCount: 0, overflow: true };
+    const centers = controls.map((el) => {
+      const box = el.getBoundingClientRect();
+      return Math.round(box.top + box.height / 2);
+    };
+    return {
+      count: controls.length,
+      rowCount: new Set(centers).size,
+      overflow: toolbar ? toolbar.scrollWidth > toolbar.clientWidth + 1 : true,
+    };
+  });
+checks.todoFilterSingleRow = (await todoFilterLayout()).rowCount === 1;
 await page.screenshot({ path: "preview/smoke-todo.png", fullPage: true });
+
+// 窄窗口时自动换行，且横向不能溢出工具栏
+await page.setViewportSize({ width: 900, height: 900 });
+await page.waitForTimeout(300);
+const narrowLayout = await todoFilterLayout();
+checks.todoFilterWrapsNarrow = narrowLayout.rowCount > 1 && !narrowLayout.overflow;
+await page.screenshot({ path: "preview/smoke-todo-narrow.png", fullPage: true });
+await page.setViewportSize({ width: 1440, height: 900 });
+await page.waitForTimeout(300);
+
+// 左侧放大镜立即搜索，原刷新位图标改为清空条件
+await page.locator(".privilege-search").fill("廖");
+await page.locator(".todo-search-btn").click();
+await page.waitForTimeout(350);
+checks.todoSearchButtonApplies =
+  (await page.locator(".todo-table tbody tr").count()) === 1 &&
+  (await page.locator(".todo-table tbody").innerText()).includes("廖思源");
+await page.locator(".todo-reset-btn").click();
+await page.waitForTimeout(350);
+checks.todoResetButtonClears =
+  (await page.locator(".todo-table tbody tr").count()) === 2 &&
+  (await page.locator(".privilege-search").inputValue()) === "";
+
+// 新增筛选条件：申请人、工单编号、创建时间；关键字跨字段匹配
+await page.locator('.todo-filter-row input[placeholder="申请人"]').fill("廖");
+await page.waitForTimeout(500);
+checks.todoApplicantFilter =
+  (await page.locator(".todo-table tbody tr").count()) === 1 &&
+  (await page.locator(".todo-table tbody").innerText()).includes("廖思源");
+await page.screenshot({ path: "preview/smoke-todo-filter.png", fullPage: true });
+await page.locator(".todo-reset-btn").click();
+await page.waitForTimeout(500);
+
+await page.locator('.todo-filter-row input[placeholder="工单编号"]').fill("117");
+await page.waitForTimeout(500);
+checks.todoAuditIdFilter =
+  (await page.locator(".todo-table tbody tr").count()) === 1 &&
+  (await page.locator(".todo-table tbody").innerText()).includes("查询数据");
+await page.locator(".todo-reset-btn").click();
+await page.waitForTimeout(500);
+
+await page.locator('.todo-filter-row input[type="date"]').nth(0).fill("2026-11-05");
+await page.locator('.todo-filter-row input[type="date"]').nth(1).fill("2026-11-05");
+await page.waitForTimeout(500);
+checks.todoCreatedDateFilter =
+  (await page.locator(".todo-table tbody tr").count()) === 1 &&
+  (await page.locator(".todo-table tbody").innerText()).includes("DDL - 车辆表结构修改");
+await page.locator(".todo-reset-btn").click();
+await page.waitForTimeout(500);
+
+await page.locator(".privilege-search").fill("示例");
+await page.waitForTimeout(500);
+checks.todoCrossFieldKeyword =
+  (await page.locator(".todo-table tbody tr").count()) === 1 &&
+  (await page.locator(".todo-table tbody").innerText()).includes("查询数据");
+await page.locator(".privilege-search").fill("");
+await page.waitForTimeout(500);
+checks.todoFilterReset =
+  (await page.locator(".todo-table tbody tr").count()) === 2 &&
+  (await page.locator(".pager").innerText()).includes("总共 2 条记录");
 
 // 申请类型筛选：只看 SQL 上线申请
 await page.locator(".todo-type-filter").selectOption("2");
@@ -241,6 +343,7 @@ checks.todoDetailStaysOpen = (await page.locator(".workflow-detail-panel").inner
 await page.locator(".privilege-back").click();
 await page.waitForSelector(".todo-table", { timeout: 8000 });
 checks.todoBack = (await page.locator(".todo-table thead th").count()) === 8;
+checks.todoFilterKept = (await page.locator(".todo-type-filter").inputValue()) === "2";
 
 // 查询权限待办：同样解析出业务工单号后进插件内的权限工单详情页
 await page.locator(".todo-type-filter").selectOption("0");
@@ -265,6 +368,9 @@ await page.waitForTimeout(400);
 checks.todoBellReenter =
   (await page.locator(".todo-table tbody tr").count()) === 2 &&
   (await page.locator(".todo-table tbody").innerText()).includes("查询权限申请");
+checks.todoBellReenterClearsFilters =
+  (await page.locator(".todo-type-filter").inputValue()) === "0" &&
+  (await page.locator('.todo-filter-row input[placeholder="申请人"]').inputValue()) === "";
 
 // 停在详情页时点铃铛：重复进入待办页，回到初始列表
 await page.locator(".todo-table tbody tr").first().locator(".btn-quiet:not(.todo-share)").click();
@@ -1186,6 +1292,32 @@ await page.waitForTimeout(700);
 checks.privilegeDefaultTab = (
   await page.locator(".privilege-toolbar .btn-default.is-on").innerText()
 ).includes("申请工单");
+checks.privilegeSearchResetButtons = await page.evaluate(() => {
+  const toolbar = document.querySelector(".privilege-panel > .privilege-toolbar");
+  const search = toolbar?.querySelector(".privilege-search-btn");
+  const reset = toolbar?.querySelector(".privilege-reset-btn");
+  if (!search || !reset || toolbar.querySelector('[data-icon="refresh"]')) return false;
+  const searchBox = search.getBoundingClientRect();
+  const resetBox = reset.getBoundingClientRect();
+  return (
+    searchBox.right <= resetBox.left + 1 &&
+    resetBox.left - searchBox.right <= 12 &&
+    Math.abs(searchBox.top - resetBox.top) <= 2
+  );
+});
+await page.locator(".privilege-search-box input").fill("查询数据");
+await page.locator(".privilege-search-btn").click();
+await page.waitForTimeout(450);
+checks.privilegeSearchButtonApplies =
+  (await page.locator(".privilege-table:not(.privilege-mine-table) tbody tr").count()) > 0 &&
+  (await page.locator(".privilege-table:not(.privilege-mine-table) tbody").innerText()).includes(
+    "查询数据",
+  );
+await page.locator(".privilege-reset-btn").click();
+await page.waitForTimeout(450);
+checks.privilegeResetButtonClears =
+  (await page.locator(".privilege-search-box input").inputValue()) === "" &&
+  (await page.locator(".privilege-table:not(.privilege-mine-table) tbody tr").count()) > 0;
 checks.privilegeAppliesColumns =
   (await page.locator(".privilege-table:not(.privilege-mine-table) thead th").count()) === 12;
 checks.privilegeAppliesRows =
@@ -1369,6 +1501,19 @@ await page.waitForTimeout(300);
 await page.locator(".side-nav .nav-item", { hasText: "SQL审核" }).click();
 await page.waitForTimeout(400);
 await page.locator(".side-nav .nav-child", { hasText: "SQL上线" }).click();
+checks.workflowSearchResetButtons = await page.evaluate(() => {
+  const toolbar = document.querySelector(".workflow-panel > .workflow-toolbar");
+  const search = toolbar?.querySelector(".workflow-search-btn");
+  const reset = toolbar?.querySelector(".workflow-reset-btn");
+  if (!search || !reset || toolbar.querySelector('[data-icon="refresh"]')) return false;
+  const searchBox = search.getBoundingClientRect();
+  const resetBox = reset.getBoundingClientRect();
+  return (
+    searchBox.right <= resetBox.left + 1 &&
+    resetBox.left - searchBox.right <= 12 &&
+    Math.abs(searchBox.top - resetBox.top) <= 2
+  );
+});
 await page.waitForSelector(".workflow-table", { timeout: 8000 });
 await page.waitForTimeout(400);
 checks.workflowColumns = (await page.locator(".workflow-table thead th").count()) === 11;

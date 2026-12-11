@@ -382,11 +382,16 @@ type WorkflowTodoPage struct {
 }
 
 // WorkflowTodoQuery 是待办列表的筛选条件；WorkflowType 为 0 表示全部类型。
+// AuditID 对应审批记录号；CreatedFrom/CreatedTo 按 YYYY-MM-DD 前缀比较。
 type WorkflowTodoQuery struct {
 	Limit        int
 	Offset       int
 	Search       string
 	WorkflowType int
+	AuditID      int64
+	Applicant    string
+	CreatedFrom  string
+	CreatedTo    string
 }
 
 // WorkflowTodoTarget 是待办对应的业务工单：

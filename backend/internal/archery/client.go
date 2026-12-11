@@ -2181,6 +2181,77 @@ func (c *Client) WorkflowTodos(ctx context.Context, query WorkflowTodoQuery) (*W
 	return &WorkflowTodoPage{Total: payload.Total, Rows: rows}, nil
 }
 
+// WorkflowTodosFiltered 支持 Archery /workflow/list/ 之外的筛字段。
+// 服务端只认 limit/offset/workflow_type/search，且 search 只匹配标题；
+// 一旦启用编号/申请人/日期/跨字段关键字，就扫描完整待办队列后在内存过滤、分页。
+func (c *Client) WorkflowTodosFiltered(ctx context.Context, query WorkflowTodoQuery) (*WorkflowTodoPage, error) {
+	if !workflowTodoNeedsScan(query) {
+		return c.WorkflowTodos(ctx, query)
+	}
+	all, err := c.workflowTodosScan(ctx, query.WorkflowType, "")
+	if err != nil {
+		return nil, err
+	}
+	matched := make([]WorkflowTodo, 0, len(all))
+	for _, row := range all {
+		if workflowTodoMatches(query, row) {
+			matched = append(matched, row)
+		}
+	}
+	total := len(matched)
+	start := query.Offset
+	if start < 0 {
+		start = 0
+	}
+	if start > total {
+		start = total
+	}
+	end := total
+	if query.Limit > 0 && start+query.Limit < total {
+		end = start + query.Limit
+	}
+	return &WorkflowTodoPage{Total: total, Rows: matched[start:end]}, nil
+}
+
+func workflowTodoNeedsScan(query WorkflowTodoQuery) bool {
+	return query.AuditID > 0 ||
+		strings.TrimSpace(query.Applicant) != "" ||
+		strings.TrimSpace(query.CreatedFrom) != "" ||
+		strings.TrimSpace(query.CreatedTo) != "" ||
+		strings.TrimSpace(query.Search) != ""
+}
+
+func workflowTodoMatches(query WorkflowTodoQuery, row WorkflowTodo) bool {
+	if query.AuditID > 0 && row.AuditID != query.AuditID {
+		return false
+	}
+	if applicant := strings.ToLower(strings.TrimSpace(query.Applicant)); applicant != "" &&
+		!strings.Contains(strings.ToLower(row.Applicant), applicant) {
+		return false
+	}
+	if from := strings.TrimSpace(query.CreatedFrom); from != "" && workflowTodoDate(row.CreateTime) < from {
+		return false
+	}
+	if to := strings.TrimSpace(query.CreatedTo); to != "" && workflowTodoDate(row.CreateTime) > to {
+		return false
+	}
+	if keyword := strings.ToLower(strings.TrimSpace(query.Search)); keyword != "" {
+		if !strings.Contains(strings.ToLower(row.Title), keyword) &&
+			!strings.Contains(strconv.FormatInt(row.AuditID, 10), keyword) &&
+			!strings.Contains(strings.ToLower(row.Applicant), keyword) {
+			return false
+		}
+	}
+	return true
+}
+
+func workflowTodoDate(value string) string {
+	if len(value) >= 10 {
+		return value[:10]
+	}
+	return ""
+}
+
 // WorkflowTodoTarget 解析待办对应的业务工单号（审核入口需要）。
 // 这一步不能省：待办行只有 audit_id，而详情/审核接口用的是业务工单号。
 func (c *Client) WorkflowTodoTarget(ctx context.Context, auditID int64) (*WorkflowTodoTarget, error) {

@@ -69,10 +69,13 @@ type Request struct {
 	SQLContent   string `json:"sqlContent"`
 	LimitNum     int    `json:"limitNum"`
 
-	Limit      int    `json:"limit"`
-	Offset     int    `json:"offset"`
-	Search     string `json:"search"`
-	Star       bool   `json:"star"`
+	Limit       int    `json:"limit"`
+	Offset      int    `json:"offset"`
+	Search      string `json:"search"`
+	Applicant   string `json:"applicant"`
+	CreatedFrom string `json:"createdFrom"`
+	CreatedTo   string `json:"createdTo"`
+	Star        bool   `json:"star"`
 	QueryLogID int64  `json:"queryLogId"`
 	StartDate  string `json:"startDate"`
 	EndDate    string `json:"endDate"`
@@ -991,11 +994,15 @@ func (s *Service) workflowTodos(ctx context.Context, request Request) (any, *Err
 	if workflowType < 0 {
 		workflowType = 0
 	}
-	page, listErr := client.WorkflowTodos(ctx, archery.WorkflowTodoQuery{
+	page, listErr := client.WorkflowTodosFiltered(ctx, archery.WorkflowTodoQuery{
 		Limit:        limit,
 		Offset:       offset,
 		Search:       strings.TrimSpace(request.Search),
 		WorkflowType: workflowType,
+		AuditID:      request.AuditID,
+		Applicant:    strings.TrimSpace(request.Applicant),
+		CreatedFrom:  strings.TrimSpace(request.CreatedFrom),
+		CreatedTo:    strings.TrimSpace(request.CreatedTo),
 	})
 	if listErr != nil {
 		return nil, mapError(listErr)

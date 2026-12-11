@@ -5928,6 +5928,39 @@ button {
   width: 116px;
 }
 
+/* 待办查询条件：宽屏单行，宽度不足时自动换行；覆盖 .form-control 的 100% 宽度 */
+.todo-filter-row {
+  min-height: 46px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.todo-filter-row .todo-filter-input,
+.todo-filter-row .todo-filter-date,
+.todo-filter-row .todo-keyword {
+  flex: none;
+}
+
+.todo-filter-row .todo-keyword {
+  width: 180px;
+}
+
+.todo-filter-row .todo-filter-input {
+  width: 120px;
+}
+
+.todo-filter-row .todo-filter-date {
+  width: 136px;
+}
+
+.todo-filter-row .subtle {
+  white-space: nowrap;
+}
+
+.todo-filter-row .workflow-toolbar-end {
+  gap: 6px;
+}
+
 /* ---------- 日期区间选择 ---------- */
 
 .date-range {

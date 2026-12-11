@@ -229,6 +229,32 @@ function changeMineFilter(): void {
   minePage.value = 1;
 }
 
+/** 放大镜按钮：按当前页签取消防抖，立即回到第一页查询。 */
+function applySearch(): void {
+  if (tab.value === "mine") {
+    if (mineDebounce) clearTimeout(mineDebounce);
+    minePage.value = 1;
+    void loadMine();
+    return;
+  }
+  if (debounce) clearTimeout(debounce);
+  changeFilter();
+}
+
+function resetFilters(): void {
+  if (debounce) clearTimeout(debounce);
+  if (mineDebounce) clearTimeout(mineDebounce);
+  keyword.value = "";
+  mineKeyword.value = "";
+  mineInstance.value = "";
+  mineLevel.value = "";
+  mineExpiry.value = "";
+  page.value = 1;
+  minePage.value = 1;
+  if (tab.value === "mine") void loadMine();
+  else void load();
+}
+
 function clearMineFilters(): void {
   const hadKeyword = mineKeyword.value.trim() !== "";
   // 取消尚未触发的搜索防抖，避免清空后又被旧关键字拉一次。
@@ -363,12 +389,6 @@ function switchTab(next: PrivilegeTab): void {
   if (next === "applies" && rows.value.length === 0) void load();
 }
 
-/** 刷新按钮跟随当前页签。 */
-function refresh(): void {
-  if (tab.value === "mine") void loadMine();
-  else void load();
-}
-
 function toggleExpand(row: PrivilegeApplyRow): void {
   expandedId.value = expandedId.value === row.applyId ? 0 : row.applyId;
 }
@@ -462,8 +482,19 @@ onMounted(load);
           />
         </label>
 
-        <button class="tool-btn" :title="t('app.refresh')" @click="refresh">
-          <NavIcon name="refresh" :size="14" />
+        <button
+          class="tool-btn privilege-search-btn"
+          :title="t('app.search')"
+          @click="applySearch"
+        >
+          <NavIcon name="search" :size="14" />
+        </button>
+        <button
+          class="tool-btn privilege-reset-btn"
+          :title="t('app.reset')"
+          @click="resetFilters"
+        >
+          <NavIcon name="reset" :size="14" />
         </button>
         <button
           class="tool-btn"

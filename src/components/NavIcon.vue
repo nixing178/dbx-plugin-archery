@@ -142,6 +142,11 @@ const px = computed(() => props.size ?? 16);
       <path d="M13.1 2.6v2.9h-2.9" />
     </g>
 
+    <g v-else-if="name === 'reset'">
+      <path d="M2.9 8A5.1 5.1 0 1 0 4.5 4.2" />
+      <path d="M2.9 2.6v2.9h2.9" />
+    </g>
+
     <g v-else-if="name === 'file'">
       <path d="M4 1.9h4.8L12.2 5.3v8.8H4z" />
       <path d="M8.6 1.9v3.6h3.6" />

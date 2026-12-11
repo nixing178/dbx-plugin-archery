@@ -1,4 +1,6 @@
 import type { DictTable } from "./dict";
+import type { TodoFilterState } from "./todo";
+export type { TodoFilterState } from "./todo";
 import type {
   PrivilegeApplyRow,
   SqlCheckSummary,
@@ -99,6 +101,7 @@ interface PageState {
   sqlDraft?: SqlDraftState;
   submitPage?: SubmitPageState;
   auditDetail?: AuditDetailState;
+  todoFilter?: TodoFilterState;
   open?: Partial<OpenState>;
 }
 
@@ -112,6 +115,24 @@ function read(connectionId: string): PageState {
 export function readDictState(connectionId: string): DictPageState | null {
   const state = read(connectionId).dict;
   return state ? { ...state } : null;
+}
+
+/** 待办筛选与页码按连接缓存：切页往返回显，重复点铃铛时清空。 */
+export function readTodoFilterState(connectionId: string): TodoFilterState | null {
+  const state = read(connectionId).todoFilter;
+  return state ? { ...state } : null;
+}
+
+export function writeTodoFilterState(connectionId: string, state: TodoFilterState): void {
+  store.set(connectionId, { ...read(connectionId), todoFilter: { ...state } });
+}
+
+export function clearTodoFilterState(connectionId: string): void {
+  const current = read(connectionId);
+  if (!current.todoFilter) return;
+  const next = { ...current };
+  delete next.todoFilter;
+  store.set(connectionId, next);
 }
 
 function copyDraft(state: SqlDraftState): SqlDraftState {
@@ -264,6 +285,7 @@ export function resetPageState(connectionId: string, pageKey: string): void {
       clearOpenKeys(["privileges", "privilegeDetail"]);
       break;
     case "todo":
+      delete next.todoFilter;
       clearOpenKeys(["todoDetail", "privilegeDetail"]);
       break;
     default:

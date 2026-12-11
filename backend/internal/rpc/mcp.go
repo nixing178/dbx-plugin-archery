@@ -238,10 +238,14 @@ func mcpCatalog() []mcpToolEntry {
 		{
 			tool: mcpToolDescriptor{
 				Name:        "archery_workflow_todos",
-				Description: "分页查询当前账号的待我审核审批记录。",
+				Description: "分页查询当前账号的待我审核审批记录；关键字可匹配标题、编号或申请人。",
 				InputSchema: mcpToolSchema(map[string]any{
-					"search":       mcpStringProperty("关键字，可留空"),
+					"search":       mcpStringProperty("关键字，匹配标题/工单编号/申请人，可留空"),
 					"workflowType": mcpIntegerProperty("工单类型，SQL 上线为 2；可留空"),
+					"auditId":      mcpIntegerProperty("审批记录号，精确匹配；可留空"),
+					"applicant":    mcpStringProperty("申请人，模糊匹配；可留空"),
+					"createdFrom":  mcpStringProperty("创建时间起日 YYYY-MM-DD，可留空"),
+					"createdTo":    mcpStringProperty("创建时间止日 YYYY-MM-DD，可留空"),
 					"limit":        mcpIntegerProperty("返回条数，默认 20，最大 200"),
 					"offset":       mcpIntegerProperty("偏移量，用于翻页"),
 				}, nil),
@@ -608,6 +612,9 @@ func mcpArgsToRequest(arguments map[string]any) Request {
 		SQLText:      sql,
 		LimitNum:     argInt(arguments, "limitNum"),
 		Search:       argString(arguments, "search"),
+		Applicant:    argString(arguments, "applicant"),
+		CreatedFrom:  argString(arguments, "createdFrom"),
+		CreatedTo:    argString(arguments, "createdTo"),
 		Limit:        argInt(arguments, "limit"),
 		Offset:       argInt(arguments, "offset"),
 		StartDate:    argString(arguments, "startDate"),
