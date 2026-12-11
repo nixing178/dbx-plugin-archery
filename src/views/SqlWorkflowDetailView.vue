@@ -26,7 +26,11 @@ import {
 import { saveTextFile } from "../lib/download";
 import { writeClipboard } from "../lib/clipboard";
 import { buildWorkflowShareUrl } from "../lib/share";
-import { readOpenState, writeOpenState } from "../lib/page-state";
+import {
+  openStateWatchOptions,
+  readOpenState,
+  writeOpenState,
+} from "../lib/page-state";
 import type {
   SqlSubmitPrefill,
   SqlWorkflowRow,
@@ -68,15 +72,19 @@ const actionKind = ref<"" | "execute" | "schedule" | "cancel" | "alterRunDate">(
 );
 const rollbackOpen = ref(savedForRow?.rollbackOpen ?? false);
 
-watch([tab, auditOpen, actionKind, rollbackOpen], () => {
-  writeOpenState(getConnectionId(), "workflowDetail", {
-    workflowId: props.row.id,
-    tab: tab.value,
-    auditOpen: auditOpen.value,
-    actionKind: actionKind.value,
-    rollbackOpen: rollbackOpen.value,
-  });
-});
+watch(
+  [tab, auditOpen, actionKind, rollbackOpen],
+  () => {
+    writeOpenState(getConnectionId(), "workflowDetail", {
+      workflowId: props.row.id,
+      tab: tab.value,
+      auditOpen: auditOpen.value,
+      actionKind: actionKind.value,
+      rollbackOpen: rollbackOpen.value,
+    });
+  },
+  openStateWatchOptions,
+);
 const rollbackDownloading = ref(false);
 const logRows = ref<WorkflowLogRow[]>([]);
 const logKeyword = ref("");

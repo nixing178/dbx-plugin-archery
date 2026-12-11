@@ -5,7 +5,11 @@ import { t } from "../i18n";
 import { describeError } from "../lib/errors";
 import { writeClipboard } from "../lib/clipboard";
 import { buildPrivilegeShareUrl } from "../lib/share";
-import { readOpenState, writeOpenState } from "../lib/page-state";
+import {
+  openStateWatchOptions,
+  readOpenState,
+  writeOpenState,
+} from "../lib/page-state";
 import {
   canAuditPrivilege,
   detailItems,
@@ -38,13 +42,17 @@ const savedForRow = savedOpen?.rowId === props.row.applyId ? savedOpen : null;
 const auditOpen = ref(savedForRow?.auditOpen ?? false);
 const logOpen = ref(savedForRow?.logOpen ?? false);
 
-watch([auditOpen, logOpen], () => {
-  writeOpenState(getConnectionId(), "privilegeDetail", {
-    rowId: props.row.applyId,
-    auditOpen: auditOpen.value,
-    logOpen: logOpen.value,
-  });
-});
+watch(
+  [auditOpen, logOpen],
+  () => {
+    writeOpenState(getConnectionId(), "privilegeDetail", {
+      rowId: props.row.applyId,
+      auditOpen: auditOpen.value,
+      logOpen: logOpen.value,
+    });
+  },
+  openStateWatchOptions,
+);
 
 /** 详情页面板是权威清单，类型不一致或缺清单时回退列表行。 */
 const items = computed(() => detailItems(detail.value, props.row));

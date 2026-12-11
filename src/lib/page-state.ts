@@ -204,6 +204,13 @@ function cloneOpen<T>(value: T): T {
   return { ...(value as object) } as T;
 }
 
+/**
+ * 弹窗打开状态的 watch 必须同步落盘：审核成功路径在置位后会同步 emit，
+ * 令父组件立即卸载详情组件；pre/post flush 的 watcher 会被 effectScope.stop()
+ * 丢弃，导致下次打开同一单据时弹窗残留。
+ */
+export const openStateWatchOptions = { flush: "sync" } as const;
+
 export function readOpenState<K extends keyof OpenState>(
   connectionId: string,
   key: K,

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { effectScope, nextTick, ref, watch } from "vue";
 import {
   canRestoreCheckState,
   clearAuditDetailState,
@@ -6,6 +7,7 @@ import {
   clearSqlDraft,
   clearOpenState,
   clearSubmitPageState,
+  openStateWatchOptions,
   readAuditDetailState,
   readOpenState,
   readDictState,
@@ -295,5 +297,47 @@ describe("pageState", () => {
     expect(readOpenState("c1", "privileges")).toBeNull();
     resetPageState("c1", "todo");
     expect(readOpenState("c1", "todoDetail")).toBeNull();
+  });
+
+  it("对照组：默认 pre flush 在组件同步卸载时丢失写入", async () => {
+    const cid = "watch-control";
+    writeOpenState(cid, "workflowDetail", { ...workflowDetailOpen, auditOpen: true });
+
+    const scope = effectScope();
+    scope.run(() => {
+      const auditOpen = ref(true);
+      watch(auditOpen, (value) => {
+        const current = readOpenState(cid, "workflowDetail");
+        if (current) writeOpenState(cid, "workflowDetail", { ...current, auditOpen: value });
+      });
+      // 模拟审核成功后 emit(updated) 令父组件同步卸载详情页
+      auditOpen.value = false;
+      scope.stop();
+    });
+    await nextTick();
+    expect(readOpenState(cid, "workflowDetail")?.auditOpen).toBe(true);
+  });
+
+  it("弹窗状态在同步卸载前已落盘，再次打开不残留", async () => {
+    const cid = "watch-fix";
+    writeOpenState(cid, "workflowDetail", { ...workflowDetailOpen, auditOpen: true });
+
+    const scope = effectScope();
+    scope.run(() => {
+      const auditOpen = ref(true);
+      watch(
+        auditOpen,
+        (value) => {
+          const current = readOpenState(cid, "workflowDetail");
+          if (current) writeOpenState(cid, "workflowDetail", { ...current, auditOpen: value });
+        },
+        openStateWatchOptions,
+      );
+      // 模拟审核成功后 emit(updated) 令父组件同步卸载详情页
+      auditOpen.value = false;
+      scope.stop();
+    });
+    await nextTick();
+    expect(readOpenState(cid, "workflowDetail")?.auditOpen).toBe(false);
   });
 });
