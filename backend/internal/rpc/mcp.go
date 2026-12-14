@@ -1043,32 +1043,47 @@ func mcpJSONText(value any) (string, *Error) {
 // mcpReadOnlySQL 是外部暴露的硬闸门：只放行单条只读语句。
 // 宿主对 readOnlyHint=true 的调用不做人工确认，所以这里必须自己挡住写操作与多语句。
 func mcpReadOnlySQL(sql string) *Error {
+	// MySQL 的可执行注释会被服务端当作 SQL 执行，不能按普通注释跳过。
+	if strings.Contains(sql, "/*!") {
+		return mcpReadOnlySQLError("禁止 MySQL 可执行注释 /*! ... */")
+	}
 	statement := stripLeadingSQLComments(sql)
 	if statement == "" {
-		return &Error{Code: -32000, Kind: "read_only_sql", Message: "read_only_sql: 外部 MCP 只允许只读语句"}
+		return mcpReadOnlySQLError("外部 MCP 只允许只读语句")
 	}
 	if index := strings.Index(statement, ";"); index >= 0 && strings.TrimSpace(statement[index+1:]) != "" {
-		return &Error{Code: -32000, Kind: "read_only_sql", Message: "read_only_sql: 外部 MCP 只允许单条只读语句"}
+		return mcpReadOnlySQLError("外部 MCP 只允许单条只读语句")
 	}
 
-	end := len(statement)
-	for index := 0; index < len(statement); index++ {
-		char := statement[index]
-		if (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') {
+	tokens := mcpSQLGateTokens(statement)
+	if len(tokens) == 0 || tokens[0].kind != 'w' {
+		return mcpReadOnlySQLError("外部 MCP 只允许只读语句")
+	}
+	keyword := tokens[0].text
+	if _, ok := mcpReadOnlyKeywords[keyword]; !ok {
+		return mcpReadOnlySQLError("外部 MCP 只允许 SELECT/SHOW/DESC/EXPLAIN/WITH 单条语句，收到 " + strings.ToUpper(keyword))
+	}
+	for _, token := range tokens {
+		if token.kind != 'w' {
 			continue
 		}
-		end = index
-		break
-	}
-	keyword := strings.ToLower(statement[:end])
-	if _, ok := mcpReadOnlyKeywords[keyword]; !ok {
-		return &Error{
-			Code:    -32000,
-			Kind:    "read_only_sql",
-			Message: "read_only_sql: 外部 MCP 只允许 SELECT/SHOW/DESC/EXPLAIN/WITH 单条语句，收到 " + strings.ToUpper(keyword),
+		if _, blocked := mcpNonReadOnlySQLWords[token.text]; blocked {
+			return mcpReadOnlySQLError("外部 MCP 只读语句禁止 " + strings.ToUpper(token.text))
 		}
 	}
+	for _, phrase := range mcpNonReadOnlySQLPhrases {
+		if mcpSQLHasPhrase(tokens, phrase...) {
+			return mcpReadOnlySQLError("外部 MCP 只读语句禁止 " + strings.ToUpper(strings.Join(phrase, " ")))
+		}
+	}
+	if keyword == "with" && mcpWithFinalSQLKeyword(tokens) != "select" {
+		return mcpReadOnlySQLError("WITH 语句只允许以 SELECT 收尾")
+	}
 	return nil
+}
+
+func mcpReadOnlySQLError(detail string) *Error {
+	return &Error{Code: -32000, Kind: "read_only_sql", Message: "read_only_sql: " + detail}
 }
 
 var mcpReadOnlyKeywords = map[string]struct{}{
@@ -1078,6 +1093,198 @@ var mcpReadOnlyKeywords = map[string]struct{}{
 	"describe": {},
 	"explain":  {},
 	"with":     {},
+}
+
+// mcpNonReadOnlySQLWords 覆盖借只读关键字开头、实际带写或加锁语义的词。
+// 不列 create/grant，避免误伤 SHOW CREATE TABLE / SHOW GRANTS 等只读语句。
+var mcpNonReadOnlySQLWords = map[string]struct{}{
+	"insert":   {},
+	"update":   {},
+	"delete":   {},
+	"replace":  {},
+	"merge":    {},
+	"drop":     {},
+	"alter":    {},
+	"truncate": {},
+	"call":     {},
+	"set":      {},
+	"load":     {},
+	"into":     {},
+	"lock":     {},
+}
+
+var mcpNonReadOnlySQLPhrases = [][]string{
+	{"into", "outfile"},
+	{"into", "dumpfile"},
+	{"for", "update"},
+	{"lock", "in", "share", "mode"},
+}
+
+type sqlGateToken struct {
+	text  string
+	kind  byte // 'w' 单词，'(' / ')' / ',' 标点
+	depth int
+}
+
+// mcpNormalizeSQLForGate 用占位词掩盖字符串与标识符，避免把字面量里的关键字当命令；
+// 普通注释整段去掉，/*! 已在调用方先行拒绝。
+func mcpNormalizeSQLForGate(sql string) string {
+	var builder strings.Builder
+	for index := 0; index < len(sql); {
+		char := sql[index]
+		switch {
+		case strings.HasPrefix(sql[index:], "--") || char == '#':
+			for index < len(sql) && sql[index] != '\n' {
+				builder.WriteByte(' ')
+				index++
+			}
+		case strings.HasPrefix(sql[index:], "/*"):
+			end := strings.Index(sql[index:], "*/")
+			if end < 0 {
+				return builder.String()
+			}
+			builder.WriteString(strings.Repeat(" ", end+2))
+			index += end + 2
+		case char == '\'' || char == '"':
+			builder.WriteString(" str ")
+			index = mcpSkipSQLQuoted(sql, index+1, char)
+		case char == '`':
+			builder.WriteString(" ident ")
+			index = mcpSkipSQLQuoted(sql, index+1, '`')
+		default:
+			builder.WriteByte(char)
+			index++
+		}
+	}
+	return builder.String()
+}
+
+// mcpSkipSQLQuoted 返回引号闭合后的下标，支持反斜杠转义与双写引号。
+func mcpSkipSQLQuoted(sql string, index int, quote byte) int {
+	for index < len(sql) {
+		if sql[index] == '\\' && index+1 < len(sql) {
+			index += 2
+			continue
+		}
+		if sql[index] == quote {
+			if index+1 < len(sql) && sql[index+1] == quote {
+				index += 2
+				continue
+			}
+			return index + 1
+		}
+		index++
+	}
+	return len(sql)
+}
+
+func mcpSQLGateTokens(sql string) []sqlGateToken {
+	normalized := mcpNormalizeSQLForGate(sql)
+	tokens := make([]sqlGateToken, 0, 32)
+	depth := 0
+	for index := 0; index < len(normalized); {
+		char := normalized[index]
+		switch {
+		case mcpIsSQLWordStart(char):
+			end := index + 1
+			for end < len(normalized) && mcpIsSQLWordPart(normalized[end]) {
+				end++
+			}
+			tokens = append(tokens, sqlGateToken{text: strings.ToLower(normalized[index:end]), kind: 'w', depth: depth})
+			index = end
+		case char == '(':
+			tokens = append(tokens, sqlGateToken{kind: '(', depth: depth})
+			depth++
+			index++
+		case char == ')':
+			if depth > 0 {
+				depth--
+			}
+			tokens = append(tokens, sqlGateToken{kind: ')', depth: depth})
+			index++
+		case char == ',':
+			tokens = append(tokens, sqlGateToken{kind: ',', depth: depth})
+			index++
+		default:
+			index++
+		}
+	}
+	return tokens
+}
+
+func mcpIsSQLWordStart(char byte) bool {
+	return (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || char == '_'
+}
+
+func mcpIsSQLWordPart(char byte) bool {
+	return mcpIsSQLWordStart(char) || (char >= '0' && char <= '9') || char == '$'
+}
+
+func mcpSQLHasPhrase(tokens []sqlGateToken, phrase ...string) bool {
+	for index := 0; index+len(phrase) <= len(tokens); index++ {
+		matched := true
+		for offset, expected := range phrase {
+			token := tokens[index+offset]
+			if token.kind != 'w' || token.text != expected {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+// mcpWithFinalSQLKeyword 跳过 WITH 的 CTE 定义，返回顶层主语句的首关键字。
+func mcpWithFinalSQLKeyword(tokens []sqlGateToken) string {
+	index := 1
+	if index < len(tokens) && tokens[index].kind == 'w' && tokens[index].depth == 0 && tokens[index].text == "recursive" {
+		index++
+	}
+	for index < len(tokens) {
+		if tokens[index].kind != 'w' || tokens[index].depth != 0 {
+			return ""
+		}
+		index++ // CTE 名称
+		if index < len(tokens) && tokens[index].kind == '(' && tokens[index].depth == 0 {
+			index = mcpSkipSQLGroup(tokens, index) // 可选列名
+		}
+		if index >= len(tokens) || tokens[index].kind != 'w' || tokens[index].depth != 0 || tokens[index].text != "as" {
+			return ""
+		}
+		index++
+		if index >= len(tokens) || tokens[index].kind != '(' || tokens[index].depth != 0 {
+			return ""
+		}
+		index = mcpSkipSQLGroup(tokens, index) // CTE 主体
+		if index < len(tokens) && tokens[index].kind == ',' && tokens[index].depth == 0 {
+			index++
+			continue
+		}
+		if index >= len(tokens) || tokens[index].kind != 'w' || tokens[index].depth != 0 {
+			return ""
+		}
+		return tokens[index].text
+	}
+	return ""
+}
+
+func mcpSkipSQLGroup(tokens []sqlGateToken, index int) int {
+	level := 0
+	for ; index < len(tokens); index++ {
+		switch tokens[index].kind {
+		case '(':
+			level++
+		case ')':
+			level--
+			if level == 0 {
+				return index + 1
+			}
+		}
+	}
+	return len(tokens)
 }
 
 // stripLeadingSQLComments 去掉语句前的 -- / # / /* */ 注释，用于识别首个关键字。

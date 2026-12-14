@@ -14,8 +14,7 @@
     "host_api": "1"
   },
   "permissions": [
-    "host.workbench",
-    "host.ai"
+    "host.workbench"
   ],
   "entrypoints": {
     "backend": {

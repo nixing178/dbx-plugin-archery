@@ -237,13 +237,20 @@ func TestMCPManifestDeclaresEveryTool(t *testing.T) {
 	}
 
 	hasAI := false
+	hasWorkbench := false
 	for _, permission := range manifest.Permissions {
-		if permission == "host.ai" {
+		switch permission {
+		case "host.ai":
 			hasAI = true
+		case "host.workbench":
+			hasWorkbench = true
 		}
 	}
-	if !hasAI {
-		t.Fatalf("permissions = %v, want host.ai", manifest.Permissions)
+	if !hasWorkbench {
+		t.Fatalf("permissions = %v, want host.workbench", manifest.Permissions)
+	}
+	if hasAI {
+		t.Fatalf("permissions = %v, host.ai is only for the workbench ai.* bridge, not MCP tools", manifest.Permissions)
 	}
 
 	tools := mcpToolList(t, NewService(), `{"connectionId":"conn-1"}`)
@@ -381,6 +388,38 @@ func TestMCPCallRejectsNonReadSQL(t *testing.T) {
 		"alter table demo_schedule.t add column b int",
 		"select 1; drop table demo_schedule.t",
 		"/* hi */ grant all on *.* to someone",
+	} {
+		payload, rpcErr := callMCPTool(t, service, "archery_run_query", map[string]any{
+			"instanceName": "demo-mysql",
+			"dbName":       "demo_schedule",
+			"sql":          sql,
+		}, nil)
+		if rpcErr == nil {
+			t.Fatalf("%q must be rejected, got %v", sql, payload)
+		}
+		if rpcErr.Kind != "read_only_sql" {
+			t.Fatalf("%q error kind = %q, want read_only_sql", sql, rpcErr.Kind)
+		}
+	}
+	if got := fake.QueryForm().Get("sql_content"); got != "" {
+		t.Fatalf("no SQL should reach Archery, got %q", got)
+	}
+}
+
+// TestMCPCallRejectsWriteSemanticsBehindReadKeyword 防止 WITH 前缀 DML、SELECT 落盘、加锁读
+// 与可执行注释借只读关键字绕过硬闸门。
+func TestMCPCallRejectsWriteSemanticsBehindReadKeyword(t *testing.T) {
+	fake := newRPCFake(t, rpcFakeOptions{instances: []any{map[string]any{"id": 1, "instance_name": "demo-mysql"}}})
+	service := connectedMCP(t, fake)
+
+	for _, sql := range []string{
+		"WITH c AS (SELECT 1) DELETE FROM demo_schedule.t WHERE id = 1",
+		"WITH c AS (SELECT 1) UPDATE demo_schedule.t SET a = 1",
+		"SELECT * FROM demo_schedule.t INTO OUTFILE '/tmp/leak.txt'",
+		"SELECT * FROM demo_schedule.t INTO DUMPFILE '/tmp/leak.txt'",
+		"SELECT * FROM demo_schedule.t FOR UPDATE",
+		"SELECT * FROM demo_schedule.t LOCK IN SHARE MODE",
+		"SELECT 1 /*! INTO OUTFILE '/tmp/leak.txt' */",
 	} {
 		payload, rpcErr := callMCPTool(t, service, "archery_run_query", map[string]any{
 			"instanceName": "demo-mysql",
