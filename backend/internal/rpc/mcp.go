@@ -374,14 +374,14 @@ func mcpCatalog() []mcpToolEntry {
 		{
 			tool: mcpToolDescriptor{
 				Name:        "archery_workflow_rollback_submit",
-				Description: "用原工单的回滚语句新建一个 SQL 上线工单，返回新工单 ID。",
+				Description: "用原工单的回滚语句新建一个 SQL 上线工单，返回新工单 ID。组/实例/库锁定为原工单的值。",
 				InputSchema: mcpToolSchema(map[string]any{
 					"workflowId": mcpIntegerProperty("原 SQL 上线工单 ID"),
 					"title":      mcpStringProperty("回滚工单标题，最多 100 字"),
-					"groupId":    mcpIntegerProperty("资源组 ID"),
-					"instanceId": mcpIntegerProperty("实例 ID"),
-					"dbName":     mcpStringProperty("目标数据库名"),
-				}, []string{"workflowId", "title", "groupId", "instanceId", "dbName"}),
+					"groupId":    mcpIntegerProperty("可选，必须与原工单的资源组一致"),
+					"instanceId": mcpIntegerProperty("可选，必须与原工单的实例一致"),
+					"dbName":     mcpStringProperty("可选，必须与原工单的数据库一致"),
+				}, []string{"workflowId", "title"}),
 				Annotations: mcpWriteAnnotations(false),
 			},
 			run:             runMCPWorkflowRollbackSubmit,

@@ -1300,7 +1300,8 @@ func (s *Service) sqlWorkflowRollback(ctx context.Context, request Request) (any
 }
 
 // sqlWorkflowRollbackSubmit 用回滚语句新建一个 SQL 上线工单（Archery 的「提交回滚请求」）。
-// 回滚工单不开启备份、不带执行时间窗，组/实例/库沿用原工单。
+// 回滚工单不开启备份、不带执行时间窗；组/实例/库由服务端从原工单解析并锁定，
+// 调用方可以省略这些参数，显式传入时必须与原工单一致。
 func (s *Service) sqlWorkflowRollbackSubmit(ctx context.Context, request Request) (any, *Error) {
 	client, err := s.session(request.ConnectionID)
 	if err != nil {
@@ -1316,15 +1317,9 @@ func (s *Service) sqlWorkflowRollbackSubmit(ctx context.Context, request Request
 	if len([]rune(title)) > 100 {
 		return nil, invalidParams("title must not exceed 100 characters")
 	}
-	if request.GroupID <= 0 {
-		return nil, invalidParams("groupId is required")
-	}
-	if request.InstanceID <= 0 {
-		return nil, invalidParams("instanceId is required")
-	}
-	dbName := strings.TrimSpace(request.DBName)
-	if dbName == "" {
-		return nil, invalidParams("dbName is required")
+	groupID, instanceID, dbName, targetErr := rollbackTargetFromWorkflow(ctx, client, request)
+	if targetErr != nil {
+		return nil, targetErr
 	}
 	rows, rollbackErr := client.RollbackSQL(ctx, request.WorkflowID)
 	if rollbackErr != nil {
@@ -1337,8 +1332,8 @@ func (s *Service) sqlWorkflowRollbackSubmit(ctx context.Context, request Request
 	sqlText += ";"
 	workflowID, submitErr := client.SubmitSqlWorkflow(ctx, archery.SqlWorkflowSubmitInput{
 		Title:      title,
-		GroupID:    request.GroupID,
-		InstanceID: request.InstanceID,
+		GroupID:    groupID,
+		InstanceID: instanceID,
 		DBName:     dbName,
 		SQL:        sqlText,
 	})
@@ -1346,6 +1341,63 @@ func (s *Service) sqlWorkflowRollbackSubmit(ctx context.Context, request Request
 		return nil, mapError(submitErr)
 	}
 	return map[string]any{"workflowId": workflowID}, nil
+}
+
+// rollbackTargetFromWorkflow 从原工单详情解析组/实例/库，并核对调用方可选参数。
+// 组与实例按名称在下拉选项里做唯一匹配，绝不退到其它候选；任一项缺失即拒绝提交。
+func rollbackTargetFromWorkflow(ctx context.Context, client *archery.Client, request Request) (int, int, string, *Error) {
+	detail, detailErr := client.SqlWorkflowDetail(ctx, request.WorkflowID)
+	if detailErr != nil {
+		return 0, 0, "", mapError(detailErr)
+	}
+	groupName := workflowInfoFieldValue(detail.InfoFields, "组")
+	instanceName := workflowInfoFieldValue(detail.InfoFields, "目标实例")
+	dbName := strings.TrimSpace(workflowInfoFieldValue(detail.InfoFields, "数据库"))
+	if groupName == "" || instanceName == "" || dbName == "" {
+		return 0, 0, "", invalidParams("无法确定原工单的资源组/实例/数据库")
+	}
+	options, optionsErr := client.SqlWorkflowOptions(ctx)
+	if optionsErr != nil {
+		return 0, 0, "", mapError(optionsErr)
+	}
+	groupID := uniqueWorkflowOptionID(options.Groups, groupName)
+	instanceID := uniqueWorkflowOptionID(options.Instances, instanceName)
+	if groupID <= 0 || instanceID <= 0 {
+		return 0, 0, "", invalidParams("原工单的资源组或实例无法唯一匹配")
+	}
+	if request.GroupID > 0 && request.GroupID != groupID {
+		return 0, 0, "", invalidParams("groupId must match the original workflow")
+	}
+	if request.InstanceID > 0 && request.InstanceID != instanceID {
+		return 0, 0, "", invalidParams("instanceId must match the original workflow")
+	}
+	if provided := strings.TrimSpace(request.DBName); provided != "" && provided != dbName {
+		return 0, 0, "", invalidParams("dbName must match the original workflow")
+	}
+	return groupID, instanceID, dbName, nil
+}
+
+func workflowInfoFieldValue(fields []archery.InfoField, label string) string {
+	for _, field := range fields {
+		if strings.TrimSpace(field.Label) == label {
+			return strings.TrimSpace(field.Value)
+		}
+	}
+	return ""
+}
+
+func uniqueWorkflowOptionID(options []archery.SqlWorkflowOption, name string) int {
+	target := strings.TrimSpace(name)
+	matched := 0
+	for _, option := range options {
+		if strings.EqualFold(strings.TrimSpace(option.Name), target) {
+			if matched > 0 {
+				return 0
+			}
+			matched = option.ID
+		}
+	}
+	return matched
 }
 
 // rollbackStatements 取全部回滚语句，按 Archery 返回顺序（执行顺序倒序）拼接。

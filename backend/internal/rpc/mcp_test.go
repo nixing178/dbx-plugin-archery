@@ -179,15 +179,27 @@ var mcpToolAccess = map[string]string{
 	"archery_privilege_audit":          "write",
 }
 
-// mcpDBWriteTools 是会真正改数据库的工具：只读连接必须在 sidecar 侧拦截。
+// mcpExpectedDBWriteTools 是会真正改数据库的工具白名单：只读连接必须在 sidecar 侧拦截。
 // 权限工单只写 Archery 平台工单，沿用既有 RPC 语义，不受 read_only 拦截。
-var mcpDBWriteTools = []string{
+var mcpExpectedDBWriteTools = []string{
 	"archery_workflow_submit",
 	"archery_workflow_audit",
 	"archery_workflow_execute",
 	"archery_workflow_schedule",
 	"archery_workflow_alter_run_date",
 	"archery_workflow_rollback_submit",
+}
+
+// mcpDBWriteToolNames 从生产 catalog 读取 requiresDBWrite，避免测试维护第二份标记。
+func mcpDBWriteToolNames() []string {
+	names := []string{}
+	for _, entry := range mcpCatalog() {
+		if entry.requiresDBWrite {
+			names = append(names, entry.tool.Name)
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 // TestMCPManifestDeclaresEveryTool 锁死 manifest 与 mcp/tools 的一致性：
@@ -589,6 +601,39 @@ func TestMCPArgsToWorkflowRequest(t *testing.T) {
 	}
 }
 
+// TestMCPDBWriteToolFlagsMatchCatalog 把生产 requiresDBWrite 标记与显式白名单绑定，
+// 防止新增改库工具漏标后所有只读连接测试仍然通过。
+func TestMCPDBWriteToolFlagsMatchCatalog(t *testing.T) {
+	got := mcpDBWriteToolNames()
+	want := append([]string(nil), mcpExpectedDBWriteTools...)
+	sort.Strings(want)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("requiresDBWrite tools = %v, want %v", got, want)
+	}
+	platformWrite := map[string]struct{}{
+		"archery_privilege_apply": {},
+		"archery_privilege_audit": {},
+	}
+	for name, access := range mcpToolAccess {
+		if access != "write" && access != "full" {
+			continue
+		}
+		if _, ok := platformWrite[name]; ok {
+			continue
+		}
+		found := false
+		for _, flagged := range got {
+			if flagged == name {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("write/full tool %q is missing requiresDBWrite", name)
+		}
+	}
+}
+
 // TestMCPDBWriteToolsRejectReadOnlyConnection 是 mcp/call 绕过 Handle 写守卫后的补偿闸门。
 func TestMCPDBWriteToolsRejectReadOnlyConnection(t *testing.T) {
 	fake := newRPCFake(t, rpcFakeOptions{instances: []any{map[string]any{"id": 1, "instance_name": "demo-mysql"}}})
@@ -597,7 +642,7 @@ func TestMCPDBWriteToolsRejectReadOnlyConnection(t *testing.T) {
 		connection := payload["connection"].(map[string]any)
 		connection["external_config"].(map[string]any)["read_only"] = true
 	})
-	for _, tool := range mcpDBWriteTools {
+	for _, tool := range mcpDBWriteToolNames() {
 		_, rpcErr := callMCPTool(t, service, tool, map[string]any{}, lifecycle)
 		if rpcErr == nil || rpcErr.Kind != "read_only" {
 			t.Fatalf("%s on read-only connection: error = %+v, want read_only", tool, rpcErr)
@@ -675,6 +720,51 @@ func TestMCPCallWorkflowSubmitMapsArguments(t *testing.T) {
 	}
 	if !strings.Contains(fmt.Sprint(body["sql_content"]), "update t set a = 1") {
 		t.Fatalf("submit body sql = %v, want SQL text mapped", body["sql_content"])
+	}
+}
+
+// TestMCPCallRollbackSubmitRejectsMismatchedTarget 防止回滚语句被提交到与原工单不同的目标。
+func TestMCPCallRollbackSubmitRejectsMismatchedTarget(t *testing.T) {
+	fake := newWorkflowFake(t)
+	service := wfConnect(t, fake, false)
+
+	_, rpcErr := callMCPToolOn(t, service, "conn-wf", "archery_workflow_rollback_submit", map[string]any{
+		"workflowId": 9,
+		"title":      "MCP 回滚",
+		"groupId":    3,
+		"instanceId": 13,
+		"dbName":     "other_db",
+	}, nil)
+	if rpcErr == nil || rpcErr.Kind != "invalid_params" {
+		t.Fatalf("mismatched rollback target: error = %+v, want invalid_params", rpcErr)
+	}
+	if fake.Body("/api/v1/workflow/") != nil {
+		t.Fatal("mismatched rollback target must not reach Archery")
+	}
+}
+
+// TestMCPCallRollbackSubmitLocksTargetFromOriginalWorkflow 目标参数省略时由服务端从原工单推导。
+func TestMCPCallRollbackSubmitLocksTargetFromOriginalWorkflow(t *testing.T) {
+	fake := newWorkflowFake(t)
+	service := wfConnect(t, fake, false)
+
+	payload, rpcErr := callMCPToolOn(t, service, "conn-wf", "archery_workflow_rollback_submit", map[string]any{
+		"workflowId": 9,
+		"title":      "MCP 回滚",
+	}, nil)
+	if rpcErr != nil {
+		t.Fatalf("mcp/call rollback submit: %+v", rpcErr)
+	}
+	if text := mcpText(t, payload); !strings.Contains(text, "77") {
+		t.Fatalf("rollback result missing workflow id: %s", text)
+	}
+	body := fake.Body("/api/v1/workflow/")
+	workflow, ok := body["workflow"].(map[string]any)
+	if !ok {
+		t.Fatalf("rollback submit body = %v, want workflow object", body)
+	}
+	if fmt.Sprint(workflow["group_id"]) != "3" || fmt.Sprint(workflow["instance"]) != "12" || workflow["db_name"] != "materials_test" {
+		t.Fatalf("rollback target = %v, want original workflow 3/12/materials_test", workflow)
 	}
 }
 

@@ -187,6 +187,14 @@ func newWorkflowFake(t *testing.T) *workflowFake {
   <span class="text-danger"><u>DBA组</u><span class="text-primary">审核人A, 审核人B</span></span>
 </div>
 <h4>其他信息</h4>
+<table class="table"><thead><tr>
+  <th>发起人</th><th>目标实例</th><th>数据库</th><th>发起时间</th><th>可执行时间范围</th>
+  <th>结束时间</th><th>备份</th><th>当前状态</th><th>组</th><th>类型</th>
+</tr></thead><tbody><tr class="success">
+  <td>tester</td><td>test-express-rw</td><td>materials_test</td><td>2026-11-02 10:31:10</td>
+  <td>无限制</td><td>2026-11-02 10:32:00</td><td>是</td><td>已正常结束</td>
+  <td>Test-Express</td><td>DDL</td>
+</tr></tbody></table>
 <table><tr><th>操作信息</th><td>喻量 2026-10-28 17:45:03 提交工单</td></tr></table>
 </body></html>`))
 	})
@@ -956,9 +964,9 @@ func TestSqlWorkflowRollbackSubmitValidation(t *testing.T) {
 	}{
 		{name: "missing workflow", patch: map[string]any{"workflowId": 0}, want: "workflowId"},
 		{name: "missing title", patch: map[string]any{"title": " "}, want: "title"},
-		{name: "missing group", patch: map[string]any{"groupId": 0}, want: "groupId"},
-		{name: "missing instance", patch: map[string]any{"instanceId": 0}, want: "instanceId"},
-		{name: "missing database", patch: map[string]any{"dbName": ""}, want: "dbName"},
+		{name: "mismatched group", patch: map[string]any{"groupId": 99}, want: "groupId"},
+		{name: "mismatched instance", patch: map[string]any{"instanceId": 99}, want: "instanceId"},
+		{name: "mismatched database", patch: map[string]any{"dbName": "other_db"}, want: "dbName"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
