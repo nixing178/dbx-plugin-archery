@@ -1117,6 +1117,7 @@ var mcpNonReadOnlySQLPhrases = [][]string{
 	{"into", "outfile"},
 	{"into", "dumpfile"},
 	{"for", "update"},
+	{"for", "share"},
 	{"lock", "in", "share", "mode"},
 }
 
@@ -1126,6 +1127,12 @@ type sqlGateToken struct {
 	depth int
 }
 
+// mcpIsMySQLDashCommentStart 按 MySQL 词法判断 "--" 是否行注释：
+// 第二个连字符后必须紧跟空白或控制字符，否则 "--1" 会被解析成 "- -1"。
+func mcpIsMySQLDashCommentStart(sql string) bool {
+	return len(sql) >= 3 && sql[0] == '-' && sql[1] == '-' && (sql[2] <= ' ' || sql[2] == 0x7f)
+}
+
 // mcpNormalizeSQLForGate 用占位词掩盖字符串与标识符，避免把字面量里的关键字当命令；
 // 普通注释整段去掉，/*! 已在调用方先行拒绝。
 func mcpNormalizeSQLForGate(sql string) string {
@@ -1133,7 +1140,7 @@ func mcpNormalizeSQLForGate(sql string) string {
 	for index := 0; index < len(sql); {
 		char := sql[index]
 		switch {
-		case strings.HasPrefix(sql[index:], "--") || char == '#':
+		case mcpIsMySQLDashCommentStart(sql[index:]) || char == '#':
 			for index < len(sql) && sql[index] != '\n' {
 				builder.WriteByte(' ')
 				index++
@@ -1292,7 +1299,7 @@ func stripLeadingSQLComments(sql string) string {
 	rest := strings.TrimSpace(sql)
 	for {
 		switch {
-		case strings.HasPrefix(rest, "--"), strings.HasPrefix(rest, "#"):
+		case mcpIsMySQLDashCommentStart(rest), strings.HasPrefix(rest, "#"):
 			index := strings.IndexByte(rest, '\n')
 			if index < 0 {
 				return ""

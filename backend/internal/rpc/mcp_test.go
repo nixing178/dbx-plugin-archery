@@ -450,6 +450,62 @@ func TestMCPCallRejectsWriteSemanticsBehindReadKeyword(t *testing.T) {
 	}
 }
 
+// TestMCPCallRejectsDashCommentLexicalBypass 防止把 MySQL 不认的 "--1"/"--+1"
+// 当成行注释删掉，从而掩盖 INTO OUTFILE 等写语义。
+func TestMCPCallRejectsDashCommentLexicalBypass(t *testing.T) {
+	fake := newRPCFake(t, rpcFakeOptions{instances: []any{map[string]any{"id": 1, "instance_name": "demo-mysql"}}})
+	service := connectedMCP(t, fake)
+
+	for _, sql := range []string{
+		"SELECT 1--1 INTO OUTFILE '/tmp/x'",
+		"SELECT 1--+1 INTO OUTFILE '/tmp/x'",
+	} {
+		payload, rpcErr := callMCPTool(t, service, "archery_run_query", map[string]any{
+			"instanceName": "demo-mysql",
+			"dbName":       "demo_schedule",
+			"sql":          sql,
+		}, nil)
+		if rpcErr == nil {
+			t.Fatalf("%q must be rejected, got %v", sql, payload)
+		}
+		if rpcErr.Kind != "read_only_sql" {
+			t.Fatalf("%q error kind = %q, want read_only_sql", sql, rpcErr.Kind)
+		}
+	}
+	if got := fake.QueryForm().Get("sql_content"); got != "" {
+		t.Fatalf("no SQL should reach Archery, got %q", got)
+	}
+}
+
+// TestMCPCallRejectsForShareLockingRead 防止 MySQL 8.0 FOR SHARE 系列加锁读被放行。
+func TestMCPCallRejectsForShareLockingRead(t *testing.T) {
+	fake := newRPCFake(t, rpcFakeOptions{instances: []any{map[string]any{"id": 1, "instance_name": "demo-mysql"}}})
+	service := connectedMCP(t, fake)
+
+	for _, sql := range []string{
+		"SELECT * FROM demo_schedule.t FOR SHARE",
+		"SELECT * FROM demo_schedule.t FOR SHARE NOWAIT",
+		"SELECT * FROM demo_schedule.t FOR SHARE SKIP LOCKED",
+		"SELECT * FROM demo_schedule.t FOR SHARE OF t",
+		"WITH c AS (SELECT 1) SELECT * FROM c FOR SHARE",
+	} {
+		payload, rpcErr := callMCPTool(t, service, "archery_run_query", map[string]any{
+			"instanceName": "demo-mysql",
+			"dbName":       "demo_schedule",
+			"sql":          sql,
+		}, nil)
+		if rpcErr == nil {
+			t.Fatalf("%q must be rejected, got %v", sql, payload)
+		}
+		if rpcErr.Kind != "read_only_sql" {
+			t.Fatalf("%q error kind = %q, want read_only_sql", sql, rpcErr.Kind)
+		}
+	}
+	if got := fake.QueryForm().Get("sql_content"); got != "" {
+		t.Fatalf("no SQL should reach Archery, got %q", got)
+	}
+}
+
 // TestMCPCallAllowsCommentedSelect 确认白名单不会被前置注释误伤。
 func TestMCPCallAllowsCommentedSelect(t *testing.T) {
 	fake := newRPCFake(t, rpcFakeOptions{instances: []any{map[string]any{"id": 1, "instance_name": "demo-mysql"}}})
