@@ -398,6 +398,7 @@ func TestMCPCallRejectsNonReadSQL(t *testing.T) {
 		"drop table demo_schedule.t",
 		"truncate table demo_schedule.t",
 		"alter table demo_schedule.t add column b int",
+		"(UPDATE demo_schedule.t SET a = 1)",
 		"select 1; drop table demo_schedule.t",
 		"select 'a;'; drop table demo_schedule.t",
 		"/* hi */ grant all on *.* to someone",
@@ -564,6 +565,82 @@ func TestMCPCallRejectsForKeyShareLockingRead(t *testing.T) {
 	}
 }
 
+// TestMCPCallRejectsExplainAnalyzeDDL 防止 PostgreSQL 的 EXPLAIN ANALYZE
+// 真实执行 CREATE TABLE AS / CREATE MATERIALIZED VIEW AS 建表（不只出计划）。
+func TestMCPCallRejectsExplainAnalyzeDDL(t *testing.T) {
+	fake := newRPCFake(t, rpcFakeOptions{instances: []any{map[string]any{"id": 1, "instance_name": "demo-mysql"}}})
+	service := connectedMCP(t, fake)
+
+	for _, sql := range []string{
+		"EXPLAIN ANALYZE CREATE TABLE demo_schedule.t2 AS SELECT 1",
+		"EXPLAIN (ANALYZE) CREATE MATERIALIZED VIEW demo_schedule.mv AS SELECT 1",
+	} {
+		payload, rpcErr := callMCPTool(t, service, "archery_run_query", map[string]any{
+			"instanceName": "demo-mysql",
+			"dbName":       "demo_schedule",
+			"sql":          sql,
+		}, nil)
+		if rpcErr == nil {
+			t.Fatalf("%q must be rejected, got %v", sql, payload)
+		}
+		if rpcErr.Kind != "read_only_sql" {
+			t.Fatalf("%q error kind = %q, want read_only_sql", sql, rpcErr.Kind)
+		}
+	}
+	if got := fake.QueryForm().Get("sql_content"); got != "" {
+		t.Fatalf("no SQL should reach Archery, got %q", got)
+	}
+}
+
+// TestMCPCallRejectsSessionLockFunctions 防止会话级锁函数（不随语句结束释放）绕过闸门；
+// 走短语判定，避免被「后跟 ( 跳过词级检查」的函数豁免放行。
+func TestMCPCallRejectsSessionLockFunctions(t *testing.T) {
+	fake := newRPCFake(t, rpcFakeOptions{instances: []any{map[string]any{"id": 1, "instance_name": "demo-mysql"}}})
+	service := connectedMCP(t, fake)
+
+	for _, sql := range []string{
+		"SELECT GET_LOCK('mcp-gate', 10)",
+		"SELECT pg_advisory_lock(123)",
+		"SELECT pg_try_advisory_lock(123)",
+	} {
+		payload, rpcErr := callMCPTool(t, service, "archery_run_query", map[string]any{
+			"instanceName": "demo-mysql",
+			"dbName":       "demo_schedule",
+			"sql":          sql,
+		}, nil)
+		if rpcErr == nil {
+			t.Fatalf("%q must be rejected, got %v", sql, payload)
+		}
+		if rpcErr.Kind != "read_only_sql" {
+			t.Fatalf("%q error kind = %q, want read_only_sql", sql, rpcErr.Kind)
+		}
+	}
+	if got := fake.QueryForm().Get("sql_content"); got != "" {
+		t.Fatalf("no SQL should reach Archery, got %q", got)
+	}
+}
+
+// TestMCPCallAllowsParenthesizedSelect 括号前缀的合法只读语句不应被误伤。
+func TestMCPCallAllowsParenthesizedSelect(t *testing.T) {
+	fake := newRPCFake(t, rpcFakeOptions{instances: []any{map[string]any{"id": 1, "instance_name": "demo-mysql"}}})
+	service := connectedMCP(t, fake)
+
+	for _, sql := range []string{
+		"(SELECT 1)",
+		"((SELECT 1))",
+		"(WITH c AS (SELECT 1) SELECT n FROM c)",
+		"(WITH RECURSIVE c AS (SELECT 1) SELECT n FROM c)",
+	} {
+		if _, rpcErr := callMCPTool(t, service, "archery_run_query", map[string]any{
+			"instanceName": "demo-mysql",
+			"dbName":       "demo_schedule",
+			"sql":          sql,
+		}, nil); rpcErr != nil {
+			t.Fatalf("%q should be allowed: %+v", sql, rpcErr)
+		}
+	}
+}
+
 // TestMCPCallAllowsCommentedSelect 确认白名单不会被前置注释误伤。
 func TestMCPCallAllowsCommentedSelect(t *testing.T) {
 	fake := newRPCFake(t, rpcFakeOptions{instances: []any{map[string]any{"id": 1, "instance_name": "demo-mysql"}}})
@@ -574,6 +651,8 @@ func TestMCPCallAllowsCommentedSelect(t *testing.T) {
 		"/* bulk */ show tables",
 		"explain select 1",
 		"with t as (select 1 as n) select n from t",
+		"EXPLAIN ANALYZE SELECT 1",
+		"EXPLAIN CREATE TABLE demo_schedule.x AS SELECT 1",
 	} {
 		if _, rpcErr := callMCPTool(t, service, "archery_run_query", map[string]any{
 			"instanceName": "demo-mysql",

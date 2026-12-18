@@ -1059,10 +1059,18 @@ func mcpReadOnlySQL(sql string) *Error {
 	}
 
 	tokens := mcpSQLGateTokens(statement)
-	if len(tokens) == 0 || tokens[0].kind != 'w' {
+	keywordIndex := -1
+	for index := range tokens {
+		if tokens[index].kind == 'w' {
+			keywordIndex = index
+			break
+		}
+	}
+	if keywordIndex < 0 {
 		return mcpReadOnlySQLError("外部 MCP 只允许只读语句")
 	}
-	keyword := tokens[0].text
+	// 括号前缀 (SELECT 1) 也是合法只读形态，首个词才是命令词；写语句由后续判定拦截。
+	keyword := tokens[keywordIndex].text
 	if _, ok := mcpReadOnlyKeywords[keyword]; !ok {
 		return mcpReadOnlySQLError("外部 MCP 只允许 SELECT/SHOW/DESC/EXPLAIN/WITH 单条语句，收到 " + strings.ToUpper(keyword))
 	}
@@ -1085,7 +1093,13 @@ func mcpReadOnlySQL(sql string) *Error {
 			return mcpReadOnlySQLError("外部 MCP 只读语句禁止 " + strings.ToUpper(strings.Join(phrase, " ")))
 		}
 	}
-	if keyword == "with" && mcpWithFinalSQLKeyword(tokens) != "select" {
+	// PostgreSQL 的 EXPLAIN ANALYZE 会真实执行 CREATE TABLE AS / CREATE MATERIALIZED
+	// VIEW AS 建表；create 不能列入词级黑名单（会误伤 SHOW CREATE TABLE），只拦该组合。
+	// 无 ANALYZE 的 EXPLAIN ... 只出计划不执行，保持放行。
+	if keyword == "explain" && mcpTokensContainWord(tokens, "analyze") && mcpTokensContainWord(tokens, "create") {
+		return mcpReadOnlySQLError("EXPLAIN ANALYZE 不允许 CREATE 语句（PostgreSQL 会真实执行建表）")
+	}
+	if keyword == "with" && mcpWithFinalSQLKeyword(tokens, keywordIndex) != "select" {
 		return mcpReadOnlySQLError("WITH 语句只允许以 SELECT 收尾")
 	}
 	return nil
@@ -1122,6 +1136,8 @@ var mcpNonReadOnlySQLWords = map[string]struct{}{
 	"lock":     {},
 }
 
+// mcpNonReadOnlySQLPhrases 覆盖跨词写/加锁语义；单元素短语用于会话级锁函数
+// （不随语句结束释放），不受词级循环里「后跟 ( 函数豁免」的影响。
 var mcpNonReadOnlySQLPhrases = [][]string{
 	{"into", "outfile"},
 	{"into", "dumpfile"},
@@ -1129,6 +1145,9 @@ var mcpNonReadOnlySQLPhrases = [][]string{
 	{"for", "share"},
 	{"for", "key", "share"},
 	{"lock", "in", "share", "mode"},
+	{"get_lock"},
+	{"pg_advisory_lock"},
+	{"pg_try_advisory_lock"},
 }
 
 type sqlGateToken struct {
@@ -1254,33 +1273,51 @@ func mcpSQLHasPhrase(tokens []sqlGateToken, phrase ...string) bool {
 	return false
 }
 
-// mcpWithFinalSQLKeyword 跳过 WITH 的 CTE 定义，返回顶层主语句的首关键字。
-func mcpWithFinalSQLKeyword(tokens []sqlGateToken) string {
-	index := 1
-	if index < len(tokens) && tokens[index].kind == 'w' && tokens[index].depth == 0 && tokens[index].text == "recursive" {
+// mcpTokensContainWord 报告词表中是否包含任一指定词（任意深度，不要求相邻）。
+func mcpTokensContainWord(tokens []sqlGateToken, words ...string) bool {
+	for _, token := range tokens {
+		if token.kind != 'w' {
+			continue
+		}
+		for _, word := range words {
+			if token.text == word {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// mcpWithFinalSQLKeyword 跳过 WITH 的 CTE 定义，返回顶层主语句的首关键字；
+// start 是 with 词所在 token 下标（括号前缀形态下 start > 0），
+// 「顶层」以 with 词自身深度为基准（(WITH ...) 整体位于子表达式层）。
+func mcpWithFinalSQLKeyword(tokens []sqlGateToken, start int) string {
+	baseDepth := tokens[start].depth
+	index := start + 1
+	if index < len(tokens) && tokens[index].kind == 'w' && tokens[index].depth == baseDepth && tokens[index].text == "recursive" {
 		index++
 	}
 	for index < len(tokens) {
-		if tokens[index].kind != 'w' || tokens[index].depth != 0 {
+		if tokens[index].kind != 'w' || tokens[index].depth != baseDepth {
 			return ""
 		}
 		index++ // CTE 名称
-		if index < len(tokens) && tokens[index].kind == '(' && tokens[index].depth == 0 {
+		if index < len(tokens) && tokens[index].kind == '(' && tokens[index].depth == baseDepth {
 			index = mcpSkipSQLGroup(tokens, index) // 可选列名
 		}
-		if index >= len(tokens) || tokens[index].kind != 'w' || tokens[index].depth != 0 || tokens[index].text != "as" {
+		if index >= len(tokens) || tokens[index].kind != 'w' || tokens[index].depth != baseDepth || tokens[index].text != "as" {
 			return ""
 		}
 		index++
-		if index >= len(tokens) || tokens[index].kind != '(' || tokens[index].depth != 0 {
+		if index >= len(tokens) || tokens[index].kind != '(' || tokens[index].depth != baseDepth {
 			return ""
 		}
 		index = mcpSkipSQLGroup(tokens, index) // CTE 主体
-		if index < len(tokens) && tokens[index].kind == ',' && tokens[index].depth == 0 {
+		if index < len(tokens) && tokens[index].kind == ',' && tokens[index].depth == baseDepth {
 			index++
 			continue
 		}
-		if index >= len(tokens) || tokens[index].kind != 'w' || tokens[index].depth != 0 {
+		if index >= len(tokens) || tokens[index].kind != 'w' || tokens[index].depth != baseDepth {
 			return ""
 		}
 		return tokens[index].text
