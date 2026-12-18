@@ -399,6 +399,7 @@ func TestMCPCallRejectsNonReadSQL(t *testing.T) {
 		"truncate table demo_schedule.t",
 		"alter table demo_schedule.t add column b int",
 		"select 1; drop table demo_schedule.t",
+		"select 'a;'; drop table demo_schedule.t",
 		"/* hi */ grant all on *.* to someone",
 	} {
 		payload, rpcErr := callMCPTool(t, service, "archery_run_query", map[string]any{
@@ -432,6 +433,7 @@ func TestMCPCallRejectsWriteSemanticsBehindReadKeyword(t *testing.T) {
 		"SELECT * FROM demo_schedule.t FOR UPDATE",
 		"SELECT * FROM demo_schedule.t LOCK IN SHARE MODE",
 		"SELECT 1 /*! INTO OUTFILE '/tmp/leak.txt' */",
+		"SELECT REPLACE(name,'a','b') INTO OUTFILE '/tmp/x' FROM demo_schedule.t",
 	} {
 		payload, rpcErr := callMCPTool(t, service, "archery_run_query", map[string]any{
 			"instanceName": "demo-mysql",
@@ -506,6 +508,62 @@ func TestMCPCallRejectsForShareLockingRead(t *testing.T) {
 	}
 }
 
+// TestMCPCallRejectsMariaDBExecutableComment 防止 MariaDB 可执行注释 /*M! ... */
+//（含版本号 /*M!50000 ... */）被当成普通注释放行，掩盖 INTO OUTFILE / FOR UPDATE 等写语义。
+func TestMCPCallRejectsMariaDBExecutableComment(t *testing.T) {
+	fake := newRPCFake(t, rpcFakeOptions{instances: []any{map[string]any{"id": 1, "instance_name": "demo-mysql"}}})
+	service := connectedMCP(t, fake)
+
+	for _, sql := range []string{
+		"SELECT 1 /*M!50000 INTO OUTFILE '/tmp/x' */",
+		"SELECT * FROM demo_schedule.t /*M! FOR UPDATE */",
+		"SELECT * FROM demo_schedule.t /*M! INTO OUTFILE '/tmp/x' */",
+	} {
+		payload, rpcErr := callMCPTool(t, service, "archery_run_query", map[string]any{
+			"instanceName": "demo-mysql",
+			"dbName":       "demo_schedule",
+			"sql":          sql,
+		}, nil)
+		if rpcErr == nil {
+			t.Fatalf("%q must be rejected, got %v", sql, payload)
+		}
+		if rpcErr.Kind != "read_only_sql" {
+			t.Fatalf("%q error kind = %q, want read_only_sql", sql, rpcErr.Kind)
+		}
+	}
+	if got := fake.QueryForm().Get("sql_content"); got != "" {
+		t.Fatalf("no SQL should reach Archery, got %q", got)
+	}
+}
+
+// TestMCPCallRejectsForKeyShareLockingRead 防止 PostgreSQL 的 FOR KEY SHARE
+// 加锁读绕过硬闸门（FOR NO KEY UPDATE 已被 update 词级黑名单覆盖）。
+func TestMCPCallRejectsForKeyShareLockingRead(t *testing.T) {
+	fake := newRPCFake(t, rpcFakeOptions{instances: []any{map[string]any{"id": 1, "instance_name": "demo-mysql"}}})
+	service := connectedMCP(t, fake)
+
+	for _, sql := range []string{
+		"SELECT * FROM demo_schedule.t FOR KEY SHARE",
+		"SELECT * FROM demo_schedule.t FOR KEY SHARE OF t",
+		"SELECT * FROM demo_schedule.t FOR KEY SHARE NOWAIT",
+	} {
+		payload, rpcErr := callMCPTool(t, service, "archery_run_query", map[string]any{
+			"instanceName": "demo-mysql",
+			"dbName":       "demo_schedule",
+			"sql":          sql,
+		}, nil)
+		if rpcErr == nil {
+			t.Fatalf("%q must be rejected, got %v", sql, payload)
+		}
+		if rpcErr.Kind != "read_only_sql" {
+			t.Fatalf("%q error kind = %q, want read_only_sql", sql, rpcErr.Kind)
+		}
+	}
+	if got := fake.QueryForm().Get("sql_content"); got != "" {
+		t.Fatalf("no SQL should reach Archery, got %q", got)
+	}
+}
+
 // TestMCPCallAllowsCommentedSelect 确认白名单不会被前置注释误伤。
 func TestMCPCallAllowsCommentedSelect(t *testing.T) {
 	fake := newRPCFake(t, rpcFakeOptions{instances: []any{map[string]any{"id": 1, "instance_name": "demo-mysql"}}})
@@ -516,6 +574,46 @@ func TestMCPCallAllowsCommentedSelect(t *testing.T) {
 		"/* bulk */ show tables",
 		"explain select 1",
 		"with t as (select 1 as n) select n from t",
+	} {
+		if _, rpcErr := callMCPTool(t, service, "archery_run_query", map[string]any{
+			"instanceName": "demo-mysql",
+			"dbName":       "demo_schedule",
+			"sql":          sql,
+		}, nil); rpcErr != nil {
+			t.Fatalf("%q should be allowed: %+v", sql, rpcErr)
+		}
+	}
+}
+
+// TestMCPCallAllowsReadOnlyStringFunctions 词级黑名单对后面紧跟 ( 的函数调用不生效，
+// REPLACE()/INSERT() 这类只读字符串函数不应被误伤。
+func TestMCPCallAllowsReadOnlyStringFunctions(t *testing.T) {
+	fake := newRPCFake(t, rpcFakeOptions{instances: []any{map[string]any{"id": 1, "instance_name": "demo-mysql"}}})
+	service := connectedMCP(t, fake)
+
+	for _, sql := range []string{
+		"SELECT REPLACE(name,'a','b') FROM demo_schedule.t",
+		"SELECT INSERT('hello',2,3,'XX') AS s",
+	} {
+		if _, rpcErr := callMCPTool(t, service, "archery_run_query", map[string]any{
+			"instanceName": "demo-mysql",
+			"dbName":       "demo_schedule",
+			"sql":          sql,
+		}, nil); rpcErr != nil {
+			t.Fatalf("%q should be allowed: %+v", sql, rpcErr)
+		}
+	}
+}
+
+// TestMCPCallAllowsSemicolonInsideStringLiteral 字符串/标识符字面量里的分号
+// 不构成多语句，单语句检查应先掩码再找 ;。
+func TestMCPCallAllowsSemicolonInsideStringLiteral(t *testing.T) {
+	fake := newRPCFake(t, rpcFakeOptions{instances: []any{map[string]any{"id": 1, "instance_name": "demo-mysql"}}})
+	service := connectedMCP(t, fake)
+
+	for _, sql := range []string{
+		"SELECT 'a;b'",
+		"SELECT \"a;b\" AS s",
 	} {
 		if _, rpcErr := callMCPTool(t, service, "archery_run_query", map[string]any{
 			"instanceName": "demo-mysql",
