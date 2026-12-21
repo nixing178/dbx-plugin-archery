@@ -1043,22 +1043,28 @@ func mcpJSONText(value any) (string, *Error) {
 // mcpReadOnlySQL 是外部暴露的硬闸门：只放行单条只读语句。
 // 宿主对 readOnlyHint=true 的调用不做人工确认，所以这里必须自己挡住写操作与多语句。
 func mcpReadOnlySQL(sql string) *Error {
-	// MySQL/MariaDB 的可执行注释会被服务端当作 SQL 执行，不能按普通注释跳过：
-	// MySQL 形态 /*! ... */（可带版本号 /*!50000 ... */），MariaDB 形态 /*M! ... */。
-	if strings.Contains(sql, "/*!") || strings.Contains(sql, "/*M!") {
+	// MySQL/MariaDB 的可执行注释会被服务端当作 SQL 执行，不能按普通注释跳过；
+	// 检测走词法扫描，避免误伤字符串字面量里的相同文本。
+	if _, execComment := mcpNormalizeSQLForGate(sql); execComment {
 		return mcpReadOnlySQLError("禁止 MySQL/MariaDB 可执行注释 /*! 或 /*M! ... */")
+	}
+	// 会话级锁函数在引号标识符形态下掩码后变成 ident、短语检查看不见，
+	// 必须在掩码前按原始文本匹配（裸名/双引号/反引号）。
+	if mcpRawSQLHasSessionLock(sql) {
+		return mcpReadOnlySQLError("外部 MCP 只读语句禁止会话级锁函数（不随语句结束释放）")
 	}
 	statement := stripLeadingSQLComments(sql)
 	if statement == "" {
 		return mcpReadOnlySQLError("外部 MCP 只允许只读语句")
 	}
-	// 先做字符串/标识符/注释掩码再找 ;，避免 'a;b' 这类字面量被当成多语句。
-	masked := mcpNormalizeSQLForGate(statement)
+	// 先按 SQL 词法做字符串/标识符/注释掩码再找 ;，
+	// 避免 'a;b'、$$a;b$$ 等字面量被当成多语句。
+	masked, _ := mcpNormalizeSQLForGate(statement)
 	if index := strings.Index(masked, ";"); index >= 0 && strings.TrimSpace(masked[index+1:]) != "" {
 		return mcpReadOnlySQLError("外部 MCP 只允许单条只读语句")
 	}
 
-	tokens := mcpSQLGateTokens(statement)
+	tokens := mcpSQLGateTokens(masked)
 	keywordIndex := -1
 	for index := range tokens {
 		if tokens[index].kind == 'w' {
@@ -1136,8 +1142,8 @@ var mcpNonReadOnlySQLWords = map[string]struct{}{
 	"lock":     {},
 }
 
-// mcpNonReadOnlySQLPhrases 覆盖跨词写/加锁语义；单元素短语用于会话级锁函数
-// （不随语句结束释放），不受词级循环里「后跟 ( 函数豁免」的影响。
+// mcpNonReadOnlySQLPhrases 覆盖跨词写/加锁语义；锁函数单元素短语作为裸名兜底，
+// 引号标识符形态由掩码前的 mcpRawSQLHasSessionLock 处理。
 var mcpNonReadOnlySQLPhrases = [][]string{
 	{"into", "outfile"},
 	{"into", "dumpfile"},
@@ -1162,9 +1168,11 @@ func mcpIsMySQLDashCommentStart(sql string) bool {
 	return len(sql) >= 3 && sql[0] == '-' && sql[1] == '-' && (sql[2] <= ' ' || sql[2] == 0x7f)
 }
 
-// mcpNormalizeSQLForGate 用占位词掩盖字符串与标识符，避免把字面量里的关键字当命令；
-// 普通注释整段去掉，/*! 与 /*M! 已在调用方先行拒绝。
-func mcpNormalizeSQLForGate(sql string) string {
+// mcpNormalizeSQLForGate 按 PG/MySQL 词法把字符串、标识符、注释掩成占位词；
+// 第二个返回值报告是否在 SQL 语境遇到 /*! 或 /*M! 可执行注释。
+// PG 词法：普通字符串只认 '' 双写（反斜杠是普通字符），仅 E'...' 认反斜杠转义；
+// 支持 $$...$$ 与 $tag$...$tag$；引号标识符只认双写引号，不认反斜杠。
+func mcpNormalizeSQLForGate(sql string) (string, bool) {
 	var builder strings.Builder
 	for index := 0; index < len(sql); {
 		char := sql[index]
@@ -1175,30 +1183,45 @@ func mcpNormalizeSQLForGate(sql string) string {
 				index++
 			}
 		case strings.HasPrefix(sql[index:], "/*"):
+			if strings.HasPrefix(sql[index:], "/*!") || strings.HasPrefix(sql[index:], "/*M!") {
+				return builder.String(), true
+			}
 			end := strings.Index(sql[index:], "*/")
 			if end < 0 {
-				return builder.String()
+				return builder.String(), false
 			}
 			builder.WriteString(strings.Repeat(" ", end+2))
 			index += end + 2
-		case char == '\'' || char == '"':
+		case char == '\'':
+			// E'...'（PG escape string）：E 紧邻引号且前面是词边界才认反斜杠。
+			escape := index > 0 && (sql[index-1] == 'E' || sql[index-1] == 'e') &&
+				(index == 1 || !mcpIsSQLWordPart(sql[index-2]))
 			builder.WriteString(" str ")
-			index = mcpSkipSQLQuoted(sql, index+1, char)
-		case char == '`':
+			index = mcpSkipSQLQuoted(sql, index+1, char, escape)
+		case char == '"' || char == '`':
 			builder.WriteString(" ident ")
-			index = mcpSkipSQLQuoted(sql, index+1, '`')
+			index = mcpSkipSQLQuoted(sql, index+1, char, false)
+		case char == '$':
+			if end := mcpDollarQuoteEnd(sql, index); end > 0 {
+				builder.WriteString(" str ")
+				index = end
+				break
+			}
+			builder.WriteByte(char)
+			index++
 		default:
 			builder.WriteByte(char)
 			index++
 		}
 	}
-	return builder.String()
+	return builder.String(), false
 }
 
-// mcpSkipSQLQuoted 返回引号闭合后的下标，支持反斜杠转义与双写引号。
-func mcpSkipSQLQuoted(sql string, index int, quote byte) int {
+// mcpSkipSQLQuoted 返回引号闭合后的下标；双写引号为转义，
+// escape 仅对 PG 的 E'...' 为真（反斜杠转义下一个字符）。
+func mcpSkipSQLQuoted(sql string, index int, quote byte, escape bool) int {
 	for index < len(sql) {
-		if sql[index] == '\\' && index+1 < len(sql) {
+		if escape && sql[index] == '\\' && index+1 < len(sql) {
 			index += 2
 			continue
 		}
@@ -1214,8 +1237,82 @@ func mcpSkipSQLQuoted(sql string, index int, quote byte) int {
 	return len(sql)
 }
 
+// mcpDollarQuoteEnd 识别 $tag$...$tag$（tag 可空），返回结束后的下标；非起始返回 -1。
+func mcpDollarQuoteEnd(sql string, start int) int {
+	index := start + 1
+	if index >= len(sql) {
+		return -1
+	}
+	var tag string
+	if sql[index] == '$' {
+		index++
+		tag = sql[start:index] // "$$"
+	} else {
+		if !mcpIsSQLWordStart(sql[index]) {
+			return -1
+		}
+		index++
+		for index < len(sql) && sql[index] != '$' && (mcpIsSQLWordStart(sql[index]) ||
+			(sql[index] >= '0' && sql[index] <= '9')) {
+			index++
+		}
+		if index >= len(sql) || sql[index] != '$' {
+			return -1
+		}
+		index++
+		tag = sql[start:index] // "$tag$"
+	}
+	close := strings.Index(sql[index:], tag)
+	if close < 0 {
+		return len(sql)
+	}
+	return index + close + len(tag)
+}
+
+// mcpSessionLockFunctions 是会话级锁函数（不随语句结束释放）；shared 变体同样持锁。
+var mcpSessionLockFunctions = []string{
+	"get_lock",
+	"pg_advisory_lock",
+	"pg_try_advisory_lock",
+	"pg_advisory_lock_shared",
+	"pg_try_advisory_lock_shared",
+}
+
+// mcpRawSQLHasSessionLock 在掩码前的原始 SQL 上识别锁函数调用，
+// 兼容裸名、双引号与反引号标识符（掩码后变成 ident，短语检查看不见）。
+func mcpRawSQLHasSessionLock(sql string) bool {
+	lower := strings.ToLower(sql)
+	for _, name := range mcpSessionLockFunctions {
+		for _, form := range []string{name, `"` + name + `"`, "`" + name + "`"} {
+			for offset := 0; offset < len(lower); {
+				idx := strings.Index(lower[offset:], form)
+				if idx < 0 {
+					break
+				}
+				start := offset + idx
+				end := start + len(form)
+				after := end
+				for after < len(sql) && (sql[after] == ' ' || sql[after] == '\t' || sql[after] == '\n' || sql[after] == '\r') {
+					after++
+				}
+				if after < len(sql) && sql[after] == '(' {
+					// 裸名要求词边界，避免匹配 my_pg_advisory_lock 之类的标识符。
+					if form == name && ((start > 0 && mcpIsSQLWordPart(lower[start-1])) ||
+						(end < len(sql) && mcpIsSQLWordPart(lower[end]))) {
+						offset = end
+						continue
+					}
+					return true
+				}
+				offset = end
+			}
+		}
+	}
+	return false
+}
+
 func mcpSQLGateTokens(sql string) []sqlGateToken {
-	normalized := mcpNormalizeSQLForGate(sql)
+	normalized, _ := mcpNormalizeSQLForGate(sql)
 	tokens := make([]sqlGateToken, 0, 32)
 	depth := 0
 	for index := 0; index < len(normalized); {

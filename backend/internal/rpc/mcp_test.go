@@ -704,6 +704,116 @@ func TestMCPCallAllowsSemicolonInsideStringLiteral(t *testing.T) {
 	}
 }
 
+// TestMCPCallRejectsPGStringLexicalBypass 防止普通字符串里的反斜杠被误当转义，
+// 掩盖 COMMIT + 写语句的多语句 payload（PG standard_conforming_strings=on）。
+func TestMCPCallRejectsPGStringLexicalBypass(t *testing.T) {
+	fake := newRPCFake(t, rpcFakeOptions{instances: []any{map[string]any{"id": 1, "instance_name": "demo-mysql"}}})
+	service := connectedMCP(t, fake)
+
+	for _, sql := range []string{
+		`SELECT 'a\'; COMMIT; DELETE FROM t RETURNING 1; -- '`,
+		`SELECT 'a\'; COMMIT; SET TRANSACTION READ WRITE; DELETE FROM t RETURNING 1; -- '`,
+		`SELECT 'a\'; COMMIT; CREATE TABLE x AS SELECT 1; -- '`,
+		`SELECT 'a\'; COMMIT; pg_advisory_lock(1); -- '`,
+	} {
+		payload, rpcErr := callMCPTool(t, service, "archery_run_query", map[string]any{
+			"instanceName": "demo-mysql",
+			"dbName":       "demo_schedule",
+			"sql":          sql,
+		}, nil)
+		if rpcErr == nil {
+			t.Fatalf("%q must be rejected, got %v", sql, payload)
+		}
+		if rpcErr.Kind != "read_only_sql" {
+			t.Fatalf("%q error kind = %q, want read_only_sql", sql, rpcErr.Kind)
+		}
+	}
+	if got := fake.QueryForm().Get("sql_content"); got != "" {
+		t.Fatalf("no SQL should reach Archery, got %q", got)
+	}
+}
+
+// TestMCPCallRejectsPGDollarQuoteBypass 防止 dollar-quote 里的单引号吞掉掩码，
+// 让 FOR UPDATE / 多语句逃过闸门。
+func TestMCPCallRejectsPGDollarQuoteBypass(t *testing.T) {
+	fake := newRPCFake(t, rpcFakeOptions{instances: []any{map[string]any{"id": 1, "instance_name": "demo-mysql"}}})
+	service := connectedMCP(t, fake)
+
+	for _, sql := range []string{
+		`SELECT * FROM t WHERE x = $$'$$ FOR UPDATE`,
+		`SELECT * FROM t WHERE x = $tag$'$tag$ FOR KEY SHARE`,
+		`SELECT $$a;b$$; DELETE FROM t RETURNING 1`,
+	} {
+		payload, rpcErr := callMCPTool(t, service, "archery_run_query", map[string]any{
+			"instanceName": "demo-mysql",
+			"dbName":       "demo_schedule",
+			"sql":          sql,
+		}, nil)
+		if rpcErr == nil {
+			t.Fatalf("%q must be rejected, got %v", sql, payload)
+		}
+		if rpcErr.Kind != "read_only_sql" {
+			t.Fatalf("%q error kind = %q, want read_only_sql", sql, rpcErr.Kind)
+		}
+	}
+	if got := fake.QueryForm().Get("sql_content"); got != "" {
+		t.Fatalf("no SQL should reach Archery, got %q", got)
+	}
+}
+
+// TestMCPCallRejectsQuotedIdentifierLockBypass 防止引号标识符与 shared 变体
+// 绕过会话级锁函数拦截（掩码前原始文本匹配）。
+func TestMCPCallRejectsQuotedIdentifierLockBypass(t *testing.T) {
+	fake := newRPCFake(t, rpcFakeOptions{instances: []any{map[string]any{"id": 1, "instance_name": "demo-mysql"}}})
+	service := connectedMCP(t, fake)
+
+	for _, sql := range []string{
+		`SELECT "pg_advisory_lock"(123)`,
+		"SELECT `get_lock`('a',1)",
+		`SELECT pg_advisory_lock_shared(123)`,
+		`SELECT pg_try_advisory_lock_shared(123)`,
+	} {
+		payload, rpcErr := callMCPTool(t, service, "archery_run_query", map[string]any{
+			"instanceName": "demo-mysql",
+			"dbName":       "demo_schedule",
+			"sql":          sql,
+		}, nil)
+		if rpcErr == nil {
+			t.Fatalf("%q must be rejected, got %v", sql, payload)
+		}
+		if rpcErr.Kind != "read_only_sql" {
+			t.Fatalf("%q error kind = %q, want read_only_sql", sql, rpcErr.Kind)
+		}
+	}
+	if got := fake.QueryForm().Get("sql_content"); got != "" {
+		t.Fatalf("no SQL should reach Archery, got %q", got)
+	}
+}
+
+// TestMCPCallAllowsPGLexicalForms 按 PG 词法合法的只读形态不应被误伤：
+// 仅 E'...' 认反斜杠、普通字符串只认 '' 双写、dollar-quote 内分号合法。
+func TestMCPCallAllowsPGLexicalForms(t *testing.T) {
+	fake := newRPCFake(t, rpcFakeOptions{instances: []any{map[string]any{"id": 1, "instance_name": "demo-mysql"}}})
+	service := connectedMCP(t, fake)
+
+	for _, sql := range []string{
+		`SELECT 'a'';b'`,       // '' 双写，分号在字面量内
+		`SELECT 'a\' AS c`,     // 普通字符串不认反斜杠转义：'a\' 结束于第二个引号
+		`SELECT E'a\'b'`,       // E'' 认反斜杠转义，是单条只读语句
+		`SELECT $$a;b$$`,       // dollar-quote 内分号合法
+		`SELECT $tag$a;b$tag$`, // 带 tag 的 dollar-quote
+		`SELECT 'text /*! x'`,  // 字符串内的可执行注释标记不触发闸门
+	} {
+		if _, rpcErr := callMCPTool(t, service, "archery_run_query", map[string]any{
+			"instanceName": "demo-mysql",
+			"dbName":       "demo_schedule",
+			"sql":          sql,
+		}, nil); rpcErr != nil {
+			t.Fatalf("%q should be allowed: %+v", sql, rpcErr)
+		}
+	}
+}
+
 // TestMCPCallUnknownTool 未知工具名不能被静默放过。
 func TestMCPCallUnknownTool(t *testing.T) {
 	service := NewService()
