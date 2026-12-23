@@ -17,13 +17,13 @@ jobs:
       package-path: dist/*.dbxp
       metadata-path: dist/*.artifact.json
       plugin-cli-version: 0.1.9
-      # Go sidecar 是纯 Go（CGO_ENABLED=0），本地已验证 5 个目标均可交叉编译；
-      # macOS runner 池不可用时，darwin 目标改由 ubuntu-24.04 交叉编译产出
+      # Go sidecar 是纯 Go（CGO_ENABLED=0），dbx-plugin package 要求构建主机 OS
+      # 与目标一致，故 darwin 目标统一用健康的 macos-15-intel runner（交叉编译 arm64）
       build-matrix: >-
         {"include":[
           {"runner":"windows-2022","target":"windows-x64"},
-          {"runner":"ubuntu-24.04","target":"darwin-x64"},
-          {"runner":"ubuntu-24.04","target":"darwin-arm64"},
+          {"runner":"macos-15-intel","target":"darwin-x64"},
+          {"runner":"macos-15-intel","target":"darwin-arm64"},
           {"runner":"ubuntu-24.04","target":"linux-x64"},
           {"runner":"ubuntu-24.04-arm","target":"linux-arm64"}
         ]}
